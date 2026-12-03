@@ -786,7 +786,8 @@ proc renderLibrary*(ui: LibraryUi, paths: LibraryPaths, index: LibraryIndex,
         if settingsView: settingTitle elif game == nil: "Recent games" else: game.title,
         if settingsView: "Settings" elif game == nil: "mono-retro" else: game.platform.signalPlatform(),
         if settingsView: "Configure your handheld. Choose an option on the lower screen."
-          elif game == nil: "Your recently played games will appear here." else: game.summary,
+          elif game == nil: "Your recently played games will appear here."
+          elif state.page == GamePage: game.summary else: "",
         if state.error: state.message else: "",
         if settingsView or game == nil: nil else: ui.cover(paths, game), power, tray)
       if state.page == GamePage and not detailsScreen:

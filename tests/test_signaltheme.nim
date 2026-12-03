@@ -90,6 +90,12 @@ proc main() =
     topAfter = ui.renderLibrary(paths, index, state, power, 1024, 768, true, @[])
   doAssert bottomBefore.data == bottomAfter.data
   doAssert topBefore.data != topAfter.data
+  var info = state
+  info.page = GamePage
+  let infoBefore = ui.renderLibrary(paths, index, info, power, 1024, 768, true, @[])
+  index.games[5].summary = "A longer synthetic description belongs in Info, not the browsing hero."
+  doAssert ui.renderLibrary(paths, index, state, power, 1024, 768, true, @[]).data == topAfter.data
+  doAssert ui.renderLibrary(paths, index, info, power, 1024, 768, true, @[]).data != infoBefore.data
   var ready = state
   ready.message = "Ready"
   doAssert ui.renderLibrary(paths, index, ready, power, 1024, 768, false, @[]).data == bottomAfter.data
