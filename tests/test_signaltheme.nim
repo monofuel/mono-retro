@@ -1,5 +1,5 @@
 import
-  std/[os, tempfiles],
+  std/[os, strutils, tempfiles, unicode],
   pixie,
   retro/[gamelibrary, libraryview, menuthemes, signaltheme, systeminfo]
 
@@ -48,6 +48,10 @@ proc main() =
   doAssert categories.visibleGames(4, SignalTheme).len == 0
   doAssert categories.filters()[0] == "All"
   doAssert signalRows(1024, 768, 30, 14).len >= 8
+  let blurb = signalLines("An original synthetic description with enough words to extend beyond two lines.", 200, 20, 2)
+  doAssert blurb.len == 2 and blurb[^1].endsWith("…")
+  for line in signalLines("café café café café café café café", 100, 20, 2):
+    doAssert line.validateUtf8() == -1
   for dimensions in [(320, 240), (640, 480), (1024, 768)]:
     let tray = signalTrayGeometry(dimensions[0], dimensions[1])
     doAssert tray.romm.x + tray.romm.width < tray.wifi.x
@@ -80,6 +84,8 @@ proc main() =
   blue.fill(rgba(30, 130, 210, 255))
   red.writeFile(root / "artwork/preview.png")
   index.games[5].cover = "artwork/preview.png"
+  index.games[5].summary = "An original synthetic preview of a small handcrafted world. " &
+    "Explore its streets, meet its residents and find your own route."
   let
     bottomBefore = ui.renderLibrary(paths, index, state, power, 1024, 768, false, @[])
     topBefore = ui.renderLibrary(paths, index, state, power, 1024, 768, true, @[])
@@ -93,7 +99,7 @@ proc main() =
   var info = state
   info.page = GamePage
   let infoBefore = ui.renderLibrary(paths, index, info, power, 1024, 768, true, @[])
-  index.games[5].summary = "A longer synthetic description belongs in Info, not the browsing hero."
+  index.games[5].summary.add " A further description is available in the full Info view."
   doAssert ui.renderLibrary(paths, index, state, power, 1024, 768, true, @[]).data == topAfter.data
   doAssert ui.renderLibrary(paths, index, info, power, 1024, 768, true, @[]).data != infoBefore.data
   var ready = state

@@ -73,8 +73,9 @@ and the existing reboot/shutdown confirmations. Touch a title to select it and t
 bottom-left Open action to launch; swipe vertically to browse or horizontally
 to change systems. All existing themes remain selectable through Appearance.
 On one screen Signal shows the text library, with game artwork/details on X.
-While browsing, the top hero keeps artwork, title and system; the long game
-synopsis is reserved for X / Info.
+While browsing, larger artwork and a vertically centered title/system block
+share the top hero. A two-line blurb ends with an ellipsis when shortened;
+X / Info shows the longer synopsis within the available screen space.
 
 The centered list fits eight full rows at DS Plus resolution, with overflow
 fading at either edge. Categories loop through the nearest repeated position,

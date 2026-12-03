@@ -147,6 +147,18 @@ proc clippedText(text: string, width: int, size: float32): string =
     count = max(1, int(width.float32 / (size * 0.61'f32)))
   if runes.len <= count: text else: $runes[0 ..< max(0, count - 1)] & "…"
 
+proc signalLines*(text: string, width: int, size: float32, limit: int): seq[string] =
+  ## Bound hero copy by visible lines without splitting UTF-8 characters.
+  if text.len == 0 or limit <= 0: return
+  let
+    columns = max(1, int(width.float32 / (size * 0.61'f32)))
+    lines = unicode.splitWhitespace(text).join(" ").wrapWords(columns, splitLongWords = false).splitLines()
+  for line in lines:
+    if result.len == limit: break
+    result.add line.clippedText(width, size)
+  if lines.len > result.len:
+    result[^1] = result[^1].clippedText(max(1, width - int(size * 0.61'f32)), size) & "…"
+
 proc fadeEdges(image: Image, area: UiRect, horizontal: bool, pixels: int,
     first = true, last = true) =
   ## Fade content into the background at a real clipped scroll boundary.
@@ -336,12 +348,12 @@ proc drawSignalTray(ui: SignalUi, image: Image, tray: SignalTray, power: PowerSt
   if layout.clock.width > 0: ui.label(image, tray.clock, layout.clock.x, textY, size)
 
 proc drawSignalDetails*(ui: SignalUi, image: Image, title, platform, summary,
-    status: string, cover: Image, power: PowerStatus, tray: SignalTray) =
+    status: string, cover: Image, power: PowerStatus, tray: SignalTray, expanded = false) =
   ## Present honest system status and one selected game without stretching artwork.
   let key = [title, platform, summary, status, $tray.romm, $tray.count,
     $tray.wifi, $tray.bluetooth, tray.clock,
     power.batteryText(), power.chargeText(), $power.external,
-    $image.width, $image.height].join("\0")
+    $image.width, $image.height, $expanded].join("\0")
   if ui.details != nil and ui.detailsKey == key and ui.detailsCover == cover:
     image.draw(ui.details)
     return
@@ -351,32 +363,38 @@ proc drawSignalDetails*(ui: SignalUi, image: Image, title, platform, summary,
     margin = max(16, width div 32)
     size = clamp(width.float32 / 34, 16'f32, 30'f32)
     barHeight = signalTrayGeometry(width, height).height
-    bodyTop = barHeight + max(24, height div 16)
-    artWidth = width * 34 div 100
-    artHeight = min(height * 3 div 5, artWidth * 4 div 3)
+    bodyTop = barHeight + margin
+    bodyHeight = max(1, height - bodyTop - margin - (if status.len > 0: size.int + 16 else: 0))
+    artWidth = width * 42 div 100
+    artHeight = bodyHeight
     left = margin + artWidth + margin * 2
     available = width - left - margin
     titleSize = clamp(width.float32 / 17, 24'f32, 60'f32)
+    titleLines = signalLines(title, available, titleSize, 2)
+    titleHeight = titleLines.len * (titleSize.int + 8)
+    availableLines = max(0, (bodyHeight - titleHeight - size.int - 34) div (size.int + 10))
+    synopsisLimit = if expanded: availableLines else: min(2, availableLines)
+    synopsis = signalLines(summary, available, size, synopsisLimit)
+    textHeight = titleHeight + size.int + 34 + synopsis.len * (size.int + 10)
+    textTop = bodyTop + max(0, (bodyHeight - textHeight) div 2)
   image.fill(SignalBackground)
   ui.drawSignalTray(image, tray, power)
-  image.rect(margin, bodyTop, artWidth, artHeight, SignalSurface)
   if cover != nil:
     let scale = min(artWidth.float32 / cover.width.float32, artHeight.float32 / cover.height.float32)
     image.draw(cover, translate(vec2(margin.float32 + (artWidth.float32 - cover.width.float32 * scale) / 2,
       bodyTop.float32 + (artHeight.float32 - cover.height.float32 * scale) / 2)) * scale(vec2(scale)))
   else:
+    image.rect(margin, bodyTop, artWidth, artHeight, SignalSurface)
     ui.label(image, "[ " & platform.clippedText(artWidth - 24, size) & " ]", margin + 12,
       bodyTop + artHeight div 2, size, SignalAccent)
   image.rect(left - margin, bodyTop, 1, artHeight, SignalLine)
-  var y = bodyTop
-  for line in title.wrapWords(max(8, int(available.float32 / (titleSize * 0.61'f32)))).splitLines():
-    if y > bodyTop + artHeight div 2: break
+  var y = textTop
+  for line in titleLines:
     ui.label(image, line, left, y, titleSize)
     y += titleSize.int + 8
   ui.label(image, platform.clippedText(available, size + 2), left, y + 6, size + 2, SignalAccent)
   y += size.int + 34
-  for line in summary.wrapWords(max(8, int(available.float32 / (size * 0.61'f32)))).splitLines():
-    if y > height - margin - size.int - 44: break
+  for line in synopsis:
     ui.label(image, line, left, y, size, SignalMuted)
     y += size.int + 10
   if status.len > 0:
