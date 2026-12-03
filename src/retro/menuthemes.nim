@@ -1,10 +1,10 @@
 import
   std/[json, os],
-  ./launcherui
+  ./[launcherui, signaltheme]
 
 type
   MenuTheme* = enum
-    LibraryTheme, ShowcaseTheme, PocketTheme, WorkbenchTheme
+    LibraryTheme, ShowcaseTheme, PocketTheme, WorkbenchTheme, SignalTheme
   ThemePalette* = object
     background*, surface*, selected*, accent*, text*, muted*: uint32
   ThemeLayout* = object
@@ -13,11 +13,11 @@ type
     hero*, play*, tools*, previous*, next*: UiRect
 
 const
-  ThemeNames*: array[MenuTheme, string] = ["Library", "Showcase", "Pocket", "Workbench"]
-  ThemeKeys*: array[MenuTheme, string] = ["library", "showcase", "pocket", "workbench"]
+  ThemeNames*: array[MenuTheme, string] = ["Library", "Showcase", "Pocket", "Workbench", "Signal"]
+  ThemeKeys*: array[MenuTheme, string] = ["library", "showcase", "pocket", "workbench", "signal"]
   ThemeDescriptions*: array[MenuTheme, string] = ["Covers, filters and your collection.",
     "One game in the spotlight.", "Bright cards for a pocket-sized library.",
-    "Hardware tools and device status first."]
+    "Hardware tools and device status first.", "Quiet status above. Kinetic text navigation below."]
   ThemePalettes*: array[MenuTheme, ThemePalette] = [
     ThemePalette(background: 0x0b1220, surface: 0x162338, selected: 0x286c76,
       accent: 0x72dfc3, text: 0xeaf0f7, muted: 0x9eafc2),
@@ -26,7 +26,9 @@ const
     ThemePalette(background: 0xf2edda, surface: 0xfffbef, selected: 0xc9e8d4,
       accent: 0x176c61, text: 0x243f46, muted: 0x546a71),
     ThemePalette(background: 0x111923, surface: 0x202e3e, selected: 0x285e9e,
-      accent: 0x67c7ae, text: 0xeaf0f7, muted: 0x9eafc2)]
+      accent: 0x67c7ae, text: 0xeaf0f7, muted: 0x9eafc2),
+    ThemePalette(background: SignalBackground, surface: 0x102839, selected: 0x24465e,
+      accent: 0xa6d3fa, text: 0xeaf4ff, muted: 0x93b2cc)]
   CardMargin = 16
 
 proc parseTheme*(key: string): MenuTheme =
@@ -58,7 +60,12 @@ proc themeLayout*(theme: MenuTheme, width, height, selected, count: int): ThemeL
     width: width div 2 - 24, height: 38)
   result.previous = UiRect(x: 0, y: 64, width: width div 2, height: 36)
   result.next = UiRect(x: width div 2, y: 64, width: width div 2, height: 36)
-  if theme == ShowcaseTheme:
+  if theme == SignalTheme:
+    result.columns = 1
+    let rows = signalRows(width, height, count, selected.float32)
+    if rows.len > 0: result.first = rows[0].index
+    for row in rows: result.cards.add row.area
+  elif theme == ShowcaseTheme:
     result.columns = 1
     result.hero = UiRect(x: CardMargin, y: 108,
       width: width - CardMargin * 2, height: max(1, (height - 188) * 2 div 3))

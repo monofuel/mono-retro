@@ -2,7 +2,7 @@ import
   std/[algorithm, os, strutils, tables, unicode, wordwrap],
   pixie,
   ../touchkeyboard,
-  ./[bluetooth, gamelibrary, launcherui, menuthemes, pattern, systeminfo, wifi]
+  ./[bluetooth, gamelibrary, launcherui, menuthemes, pattern, signaltheme, systeminfo, wifi]
 
 type
   LibraryPage* = enum
@@ -50,10 +50,13 @@ type
     message*, pairingUrl*: string
     busy*, error*, confirmYes*, reboot*: bool
     transition*: float32
+    signal*: SignalMotion
+    clock*: string
   LibraryUi* = ref object
     text: LauncherUi
     covers: Table[string, Image]
     palette: ThemePalette
+    signal: SignalUi
   LibraryLayout* = ThemeLayout
   PageLayout* = object
     targets*: seq[ViewTarget]
@@ -174,6 +177,18 @@ proc pageLayout*(state: LibraryViewState, index: LibraryIndex,
   result.columns = 1
   case state.page
   of GamesPage:
+    if state.theme == SignalTheme:
+      let
+        position = if state.signal.initialized: state.signal.row else: state.selected.float32
+        tabPosition = if state.signal.initialized: state.signal.tab else: state.filter.float32
+      for row in signalRows(width, height, games.len, position):
+        result.targets.add target(row.area, SelectGame, row.index)
+      for tab in signalTabs(width, height, index.filters().len, tabPosition):
+        result.targets.add target(tab.area, SelectFilter, tab.index)
+      let footer = themeLayout(state.theme, width, height, state.selected, games.len)
+      result.targets.add target(footer.play, PlayGame)
+      result.targets.add target(footer.tools, ShowTools)
+      return
     let layout = themeLayout(state.theme, width, height, state.selected, games.len)
     result.columns = layout.columns
     for position, area in layout.cards:
@@ -712,6 +727,29 @@ proc renderLibrary*(ui: LibraryUi, paths: LibraryPaths, index: LibraryIndex,
     areas = state.pageLayout(index, width, height)
   result = newCanvas(width, height)
   result.fill(p.background)
+  if state.theme == SignalTheme and state.page in {GamesPage, GamePage}:
+    if ui.signal == nil: ui.signal = newSignalUi()
+    if detailsScreen or state.page == GamePage:
+      let
+        network = if state.wifi.status.state == "COMPLETED": "Wi-Fi"
+          elif state.wifi.status.state.len == 0: "Wi-Fi ?" else: "Wi-Fi off"
+        bluetooth = if not state.bluetooth.state.available: "BT --"
+          elif state.bluetooth.state.powered: "BT on" else: "BT off"
+        status = if state.message.len > 0: state.message else: $index.games.len & " library entries"
+      ui.signal.drawSignalDetails(result,
+        if game == nil: "Your library" else: game.title,
+        if game == nil: "mono-retro" else: game.platform.toUpperAscii(),
+        if game == nil: "Choose a game or app on the lower screen." else: game.summary,
+        status, network, bluetooth, state.clock,
+        if game == nil: nil else: ui.cover(paths, game), power)
+      if state.page == GamePage and not detailsScreen:
+        for item in areas.targets: ui.button(result, item, if item.action == PlayGame: "A: Open" else: "B: Back")
+    else:
+      var titles: seq[string]
+      for entry in games: titles.add entry.title
+      ui.signal.drawSignalMenu(result, titles, index.filters(), state.selected,
+        state.filter, state.signal, state.message, state.error)
+    return
   ui.toolbar(result, power, if state.page == WifiPasswordPage and state.wifi.networks.len > 0:
     shortText("Password: " & state.wifi.networks[clamp(state.wifi.selected, 0,
       state.wifi.networks.high)].ssid, max(8, width div 22))

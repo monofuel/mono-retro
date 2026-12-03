@@ -3,7 +3,7 @@ import
   paddy, pixie, windy,
   ../touchkeyboard,
   ./[anbernic, audioroute, bluetooth, bluetoothworker, browser, display, gamepad, gamelibrary, input, libraryview,
-    menu, menuthemes, powercontrol, settings, systeminfo, systemvolume,
+    menu, menuthemes, powercontrol, settings, signaltheme, systeminfo, systemvolume,
     testerprocess, volumeui, wifi]
 
 type
@@ -23,6 +23,7 @@ const
   AudioReadyWaitSeconds = 15
   DoubleClickMilliseconds = 400
   DoubleClickDistance = 12'f32
+  SignalFrameMs = 16
 
 proc runLibrary*(root, configPath: string, displayArguments: seq[string],
     duration: int, stopping: proc(): bool, themeOverride = "") =
@@ -58,6 +59,9 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
     power = readPower(settings.batterySupply, currentSupply = settings.batteryCurrentSupply)
     lastPower = getMonoTime()
     transitionStarted = getMonoTime()
+    signalUpdated = getMonoTime()
+    systemUpdated = started - initDuration(seconds = 2)
+    systemLines: seq[string]
     dirty = true
     armed = false
     navigationHeld = -1
@@ -352,6 +356,13 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       pointerDragged = false
       pointerScreen = screenIndex
     elif phase == TouchMove and pointerScreen == screenIndex and pointerId == id:
+      if state.theme == SignalTheme and state.page == GamesPage and
+          abs(point.x - pointerStart.x) > max(24'f32, abs(point.y - pointerStart.y)):
+        pointerDragged = true
+        if abs(point.x - pointerLast.x) > max(40'f32, screen.width(screenIndex).float32 / 5):
+          pending.add(if point.x < pointerLast.x: LibraryInput.NextFilter else: LibraryInput.PreviousFilter)
+          pointerLast = point
+        return
       if abs(point.y - pointerStart.y) > 24: pointerDragged = true
       if pointerDragged and abs(point.y - pointerLast.y) > 45:
         let direction = if point.y > pointerLast.y: -1 else: 1
@@ -824,7 +835,8 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
         state.message = error.msg
         state.error = true
       dirty = true
-    if state.page == WifiPage and wifiJob == nil and not state.wifi.unavailable and
+    if (state.page == WifiPage or (state.theme == SignalTheme and state.page == GamesPage)) and
+        wifiJob == nil and not state.wifi.unavailable and
         getMonoTime() >= wifiStatusAt:
       let
         message = state.wifi.message
@@ -994,8 +1006,11 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
             activate(ViewTarget(action: if action == NextFilter: ViewAction.NextFilter else: ViewAction.PreviousFilter))
         elif action in {MoveUp, MoveDown, MoveLeft, MoveRight}:
           let direction = if action in {MoveUp, MoveLeft}: -1 else: 1
-          state.moveSelection(index, screen.width(screen.count() - 1), screen.height(screen.count() - 1),
-            direction, action in {MoveUp, MoveDown})
+          if state.theme == SignalTheme and state.page == GamesPage and action in {MoveLeft, MoveRight}:
+            activate(ViewTarget(action: if direction > 0: ViewAction.NextFilter else: ViewAction.PreviousFilter))
+          else:
+            state.moveSelection(index, screen.width(screen.count() - 1), screen.height(screen.count() - 1),
+              direction, action in {MoveUp, MoveDown})
         elif action == ActivateTarget:
           let item = pendingTargets[0]
           pendingTargets.delete(0)
@@ -1026,19 +1041,30 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       let updated = readPower(settings.batterySupply, currentSupply = settings.batteryCurrentSupply)
       if power != updated: power = updated; dirty = true
       lastPower = getMonoTime()
+    let clock = now().format("HH:mm")
+    if state.clock != clock: state.clock = clock; dirty = true
     for screenIndex in 0 ..< screen.count():
       if sizes[screenIndex] != screen.window(screenIndex).framebufferSize:
         sizes[screenIndex] = screen.window(screenIndex).framebufferSize
         dirty = true
-    if state.transition < 1:
+    if state.transition < 1 and state.theme != SignalTheme:
       state.transition = min(1'f32, (getMonoTime() - transitionStarted).inMilliseconds.float32 / 140)
       dirty = true
+    let signalNow = getMonoTime()
+    if state.theme == SignalTheme and state.page == GamesPage and
+        (signalNow - signalUpdated).inMilliseconds >= SignalFrameMs:
+      if state.signal.advance(state.selected, state.filter,
+          (signalNow - signalUpdated).inMicroseconds.float32 / 1_000_000): dirty = true
+      signalUpdated = signalNow
     if screen.takeRedraw(): dirty = true
     if dirty:
-      let lines = localSystem() & power.powerLines() & localNetwork()
+      # Animated frames must not spawn iproute2 or reread host identity per frame.
+      if systemLines.len == 0 or (getMonoTime() - systemUpdated).inMilliseconds >= PowerIntervalMs:
+        systemLines = localSystem() & power.powerLines() & localNetwork()
+        systemUpdated = getMonoTime()
       for screenIndex in 0 ..< screen.count():
         let image = ui.renderLibrary(paths, index, state, power, screen.width(screenIndex),
-          screen.height(screenIndex), screen.count() > 1 and screenIndex == 0, lines)
+          screen.height(screenIndex), screen.count() > 1 and screenIndex == 0, systemLines)
         if volumeVisible and screenIndex == screen.count() - 1 and volumeImage != nil:
           image.draw(volumeImage, translate(vec2(((image.width - volumeImage.width) div 2).float32, 12)))
         screen.present(image, screenIndex)

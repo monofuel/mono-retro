@@ -205,7 +205,7 @@ proc main() =
   doAssert workbench.selectedTarget().action == TestHardware
   workbench.moveSelection(index, 1024, 768, 1, true)
   doAssert workbench.selectedTarget().action == ShowGames
-  let gallery = newCanvas(1280, 1024)
+  let gallery = newCanvas(1280, ((ThemeNames.len + 1) div 2) * 512)
   gallery.fill(0x030609'u32)
   for theme in MenuTheme:
     for empty in [false, true]:

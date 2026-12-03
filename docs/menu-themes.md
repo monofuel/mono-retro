@@ -13,6 +13,7 @@ current style unchanged.
 | Showcase | Selected-game artwork and a strip of neighboring covers. | Artwork and details above, browsing below. |
 | Pocket | Bright cards, cartridge icons and selectable filter tabs. | Details above, touch cards and tabs below. |
 | Workbench | Large buttons for Hardware Test, System Info, Games and sync tools. | Device status above, tools below. |
+| Signal | Animated text library with an overflowing system strip. | Status/artwork above, text-only touch navigation below. |
 
 The preview uses your current library. It cannot launch anything or change a
 save. Applying a style keeps the selected game, filter, favourites and any
@@ -55,3 +56,24 @@ switch. No game or audio is required for these tests.
 
 Further ideas, including motion, richer artwork and additional customization,
 remain in [the styling brainstorm](menu-styling.md).
+
+## Signal
+
+Signal gives the DS Plus a dedicated information screen above a text-only
+library. It uses a dark blue palette, thin rules and licensed DejaVu Sans Mono.
+The selected title grows into focus; categories and game rows slide with faded,
+clipped neighbours. Both ends of the circular system strip show adjacent tabs.
+Touch geometry follows the moving content, and reversing direction retargets
+motion immediately. Animation stops once selection settles.
+
+Use Up/Down for titles, Left/Right or L/R for systems, A to open, X for details,
+and Start for the existing menu/settings. Touch a title to select it and the
+bottom-left Open action to launch; swipe vertically to browse or horizontally
+to change systems. All existing themes remain selectable through Appearance.
+On one screen Signal shows the text library, with game artwork/details on X.
+
+The information screen uses actual battery/charge flow, Wi-Fi and Bluetooth
+state, local time and the library worker's real progress/result text. Unknown
+states remain unknown; the theme does not invent a sync result or release year.
+Artwork comes from the existing local/RomM cache; no game art is bundled.
+System/network information is cached between animation frames.
