@@ -76,7 +76,8 @@ proc testGrimoireApp(ui: LibraryUi, paths: LibraryPaths, index: LibraryIndex, po
   doAssert rejectedAbsoluteCover
   doAssert index.withApplications(LibraryConfig()).games.len == originalCount
   for theme in MenuTheme:
-    let state = LibraryViewState(page: GamesPage, theme: theme, transition: 1)
+    let state = LibraryViewState(page: GamesPage, theme: theme, transition: 1,
+      filter: if theme == SignalTheme: 1 else: 0)
     doAssert state.selectedTarget().action == PlayGame
     for dimensions in [(640, 480), (720, 480), (320, 240), (1024, 768)]:
       let layout = state.pageLayout(presented, dimensions[0], dimensions[1])

@@ -135,6 +135,8 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       job.close()
       job = nil
     state.busy = false
+    if state.romm == RommSyncing:
+      state.romm = if fileExists(paths.credentials): RommWaiting else: RommUnlinked
     state.pairingUrl = ""
 
   proc stopWifiJob() =
@@ -165,6 +167,8 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       "--config:" & paths.config, "--progress:" & progressPath,
       "--name:" & settings.title] & extra, options = {poParentStreams})
     jobKind = command
+    if command in ["sync", "sync-saves", "pair", "select", "resolve"]:
+      state.romm = RommSyncing
     state.busy = true
     state.error = false
     state.message = "Working…"
@@ -330,10 +334,19 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
     ## Read a complete snapshot only after a writer has published it.
     paths.requireStorage(config)
     storedIndex = paths.loadIndex()
+    state.rommCount = 0
+    for game in storedIndex.games:
+      if game.rommId > 0: inc state.rommCount
+    if not fileExists(paths.credentials): state.romm = RommUnlinked
     index = storedIndex.withApplications(config)
     ui.clearCovers()
-    state.filter = clamp(state.filter, 0, index.filters().high)
-    state.selected = clamp(state.selected, 0, max(0, index.visibleGames(state.filter).high))
+    state.filter = clamp(state.filter, 0, index.filters(state.theme).high)
+    state.selected = clamp(state.selected, 0, max(0, index.visibleGames(state.filter, state.theme).high))
+
+  proc returnHome() =
+    ## Keep the Settings category selected when returning from one of its tools.
+    state.page = if state.theme == SignalTheme and state.filter == index.filters(SignalTheme).high:
+      SettingsPage else: state.theme.homePage()
 
   proc pointer(phase: TouchPhase, point: Vec2, screenIndex: int, id = 0'i32, mouse = false) =
     ## Highlight tapped covers and launch the same highlighted cover on a desktop double-click.
@@ -356,7 +369,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       pointerDragged = false
       pointerScreen = screenIndex
     elif phase == TouchMove and pointerScreen == screenIndex and pointerId == id:
-      if state.theme == SignalTheme and state.page == GamesPage and
+      if state.theme == SignalTheme and state.page in {GamesPage, SettingsPage} and
           abs(point.x - pointerStart.x) > max(24'f32, abs(point.y - pointerStart.y)):
         pointerDragged = true
         if abs(point.x - pointerLast.x) > max(40'f32, screen.width(screenIndex).float32 / 5):
@@ -380,7 +393,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       if mouse:
         if item.action == SelectGame:
           let
-            hash = index.visibleGames(state.filter)[item.index].hash
+            hash = index.visibleGames(state.filter, state.theme)[item.index].hash
             clicked = getMonoTime()
           if hash == lastMouseGame and item.index == state.selected and
               (clicked - lastMouseClick).inMilliseconds <= DoubleClickMilliseconds and
@@ -490,7 +503,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       tester = audioTester
     audioTester = false
     retryAudio = false
-    state.page = state.theme.homePage()
+    returnHome()
     if tester: launchTester()
     elif hash.len > 0: play(hash)
 
@@ -509,12 +522,18 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
         browserJob = openPairingLink(state.pairingUrl, config.rommUrl)
         state.error = false
     of SelectGame: state.selected = item.index
-    of ShowGames: state.page = GamesPage
+    of ShowGames:
+      if state.theme == SignalTheme and state.filter == index.filters(SignalTheme).high:
+        state.filter = 0
+        state.selected = 0
+      state.page = GamesPage
+    of ShowGameInfo: state.page = GamePage
     of ShowTools: state.page = ToolsPage
     of ShowAppearance: state.beginAppearance()
     of ShowSettings:
       if state.page == BluetoothPage: sendBluetooth("cancel")
       state.page = SettingsPage
+      if state.theme == SignalTheme: state.filter = index.filters(SignalTheme).high
     of ShowBluetooth:
       refreshAudioSelection()
       state.page = BluetoothPage
@@ -569,7 +588,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       retryAudio = false
       audioGame = ""
       audioTester = false
-      state.page = state.theme.homePage()
+      returnHome()
     of ShowWifi:
       state.page = WifiPage
       startWifi("scan")
@@ -596,15 +615,25 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
         beginWifiConnect(state.wifi.networks[clamp(state.wifi.selected, 0, state.wifi.networks.high)], "")
     of CancelWifi: state.page = WifiPage
     of SelectTheme: state.previewTheme = MenuTheme(item.index)
-    of ApplyTheme: state.applyAppearance(preferencesPath)
+    of ApplyTheme:
+      state.applyAppearance(preferencesPath)
+      reload()
     of CancelAppearance: state.cancelAppearance()
     of SelectFilter:
       state.filter = item.index
       state.selected = 0
+      if state.theme == SignalTheme:
+        state.setting = 0
+        state.signal.row = 0
+        state.page = if state.filter == index.filters(SignalTheme).high: SettingsPage else: GamesPage
     of PreviousFilter, NextFilter:
-      let count = index.filters().len
+      let count = index.filters(state.theme).len
       state.filter = (state.filter + count + (if item.action == NextFilter: 1 else: -1)) mod count
       state.selected = 0
+      if state.theme == SignalTheme:
+        state.setting = 0
+        state.signal.row = 0
+        state.page = if state.filter == count - 1: SettingsPage else: GamesPage
     else:
       if item.action in {PlayGame, TestHardware, OpenGrimoire} and
           (state.bluetooth.state.busy or state.bluetooth.state.prompt.kind != NoPrompt):
@@ -620,7 +649,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       waitingForNetwork = false
       case item.action
       of PlayGame:
-        let games = index.visibleGames(state.filter)
+        let games = index.visibleGames(state.filter, state.theme)
         if games.len > 0:
           let hash = games[state.selected].hash
           if hash == GrimoireApplicationHash:
@@ -671,7 +700,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
         if item.index in 0 ..< index.collections.len:
           state.collection = item.index
           startJob("select", @["--id:" & $index.collections[item.index].id])
-      of CancelDialog: state.page = state.theme.homePage()
+      of CancelDialog: returnHome()
       of ConfirmPower:
         let reason = power.powerBlockReason()
         if reason.len > 0: raise newException(IOError, reason)
@@ -682,9 +711,9 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
         finally:
           if request != nil: request.close()
         state.message = "Power request accepted"
-        state.page = state.theme.homePage()
+        returnHome()
       of UseLocalSave, UseRemoteSave:
-        let games = index.visibleGames(state.filter)
+        let games = index.visibleGames(state.filter, state.theme)
         if games.len > 0:
           pendingGame = games[state.selected].hash
           startJob("resolve", @["--game:" & pendingGame,
@@ -699,6 +728,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
     state.message = error.msg
     state.error = true
   state.page = state.theme.homePage()
+  state.romm = if fileExists(paths.credentials): RommWaiting else: RommUnlinked
   openScreens()
   try:
     reload()
@@ -736,6 +766,10 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
         state.pairingUrl = ""
         state.busy = false
         state.error = code != 0
+        if jobKind in ["sync", "sync-saves", "pair", "select", "resolve"]:
+          state.romm = if code == 0: RommSynced else: RommFailed
+        elif jobKind == "startup-probe" and code != 0:
+          state.romm = RommOffline
         if code != 0 and (not fileExists(progressPath) or
             not parseFile(progressPath).hasKey("error")):
           state.message = "Library operation failed (code " & $code & "); see the launcher log"
@@ -753,6 +787,8 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
               else: "RomM offline; local games are available. Use Sync now to retry."
           else:
             reload()
+            for game in index.games:
+              if game.saveConflict and state.romm == RommSynced: state.romm = RommAttention
             if pendingGame.len > 0:
               let hash = pendingGame
               pendingGame = ""
@@ -835,7 +871,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
         state.message = error.msg
         state.error = true
       dirty = true
-    if (state.page == WifiPage or (state.theme == SignalTheme and state.page == GamesPage)) and
+    if (state.page == WifiPage or (state.theme == SignalTheme and state.page in {GamesPage, SettingsPage})) and
         wifiJob == nil and not state.wifi.unavailable and
         getMonoTime() >= wifiStatusAt:
       let
@@ -970,7 +1006,9 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
           elif state.page == WifiPage:
             stopWifiJob()
             state.page = SettingsPage
-          else: state.page = state.theme.homePage()
+          else:
+            if state.theme == SignalTheme: state.filter = 0; state.selected = 0
+            state.page = state.theme.homePage()
           dirty = true
           continue
         if action == Details and state.page == WifiPage:
@@ -991,6 +1029,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
           if state.page in {WorkbenchPage, GamePage}: state.page = GamesPage
           elif state.page != state.theme.homePage(): state.page = state.theme.homePage()
           elif desktop and not cancelling: quit = true
+          if state.page == state.theme.homePage(): returnHome()
         elif action == OpenTools:
           if state.page == AudioUnavailablePage: activate(ViewTarget(action: CancelAudio))
           elif state.page in {BluetoothPromptPage, BluetoothKeyboardPage}: discard
@@ -1002,11 +1041,11 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
           if state.page == AppearancePage:
             state.moveSelection(index, screen.width(screen.count() - 1), screen.height(screen.count() - 1),
               if action == NextFilter: 1 else: -1, false)
-          elif state.page in {GamesPage, GamePage}:
+          elif state.page in {GamesPage, GamePage} or (state.theme == SignalTheme and state.page == SettingsPage):
             activate(ViewTarget(action: if action == NextFilter: ViewAction.NextFilter else: ViewAction.PreviousFilter))
         elif action in {MoveUp, MoveDown, MoveLeft, MoveRight}:
           let direction = if action in {MoveUp, MoveLeft}: -1 else: 1
-          if state.theme == SignalTheme and state.page == GamesPage and action in {MoveLeft, MoveRight}:
+          if state.theme == SignalTheme and state.page in {GamesPage, SettingsPage} and action in {MoveLeft, MoveRight}:
             activate(ViewTarget(action: if direction > 0: ViewAction.NextFilter else: ViewAction.PreviousFilter))
           else:
             state.moveSelection(index, screen.width(screen.count() - 1), screen.height(screen.count() - 1),
@@ -1019,7 +1058,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
             activate(item)
         elif not armed: discard
         elif action == Favourite:
-          let games = index.visibleGames(state.filter)
+          let games = index.visibleGames(state.filter, state.theme)
           if not state.busy and state.page in {GamesPage, GamePage} and games.len > 0 and
               games[state.selected].hash != GrimoireApplicationHash:
             startJob("favourite", @["--game:" & games[state.selected].hash])
@@ -1051,10 +1090,11 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       state.transition = min(1'f32, (getMonoTime() - transitionStarted).inMilliseconds.float32 / 140)
       dirty = true
     let signalNow = getMonoTime()
-    if state.theme == SignalTheme and state.page == GamesPage and
+    if state.theme == SignalTheme and state.page in {GamesPage, SettingsPage} and
         (signalNow - signalUpdated).inMilliseconds >= SignalFrameMs:
-      if state.signal.advance(state.selected, state.filter,
-          (signalNow - signalUpdated).inMicroseconds.float32 / 1_000_000): dirty = true
+      if state.signal.advance(if state.page == SettingsPage: state.setting else: state.selected,
+          state.filter, (signalNow - signalUpdated).inMicroseconds.float32 / 1_000_000,
+          index.filters(SignalTheme).len): dirty = true
       signalUpdated = signalNow
     if screen.takeRedraw(): dirty = true
     if dirty:

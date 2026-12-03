@@ -16,6 +16,16 @@ proc main() =
   for frame in 0 ..< 100: discard motion.advance(1, 1, 0.016)
   doAssert motion.row == 1 and motion.tab == 1
   doAssert not motion.advance(1, 1, 0.016)
+  var circular: SignalMotion
+  discard circular.advance(0, 5, 0, 6)
+  discard circular.advance(0, 0, 0.016, 6)
+  doAssert circular.tab > 5 and circular.tab < 6
+  for frame in 0 ..< 100: discard circular.advance(0, 0, 0.016, 6)
+  doAssert circular.tab == 6
+  doAssert not circular.advance(0, 0, 0.016, 6)
+  discard circular.advance(0, 5, 0.016, 6)
+  doAssert circular.tab < 6 and circular.tab > 5
+  doAssert circularTarget(0, 5, 6) == -1
   let
     root = createTempDir("mono-retro-signal-test-", "")
     paths = libraryPaths(root, root / "library.json")
@@ -28,10 +38,26 @@ proc main() =
   for number in 0 ..< 14:
     index.games.add LibraryGame(hash: $number, title: "Station " & $number,
       platform: "snes", core: "fixture", summary: "An original synthetic preview.")
+  let categories = LibraryIndex(games: @[
+    LibraryGame(hash: "ds", platform: "nds", lastPlayed: 1),
+    LibraryGame(hash: "gba", platform: "gba"),
+    LibraryGame(hash: "app", platform: "app")])
+  doAssert categories.filters(SignalTheme) == @["Recent", "Apps", "DS", "GBA", "Settings"]
+  doAssert categories.visibleGames(1, SignalTheme)[0].hash == "app"
+  doAssert categories.visibleGames(2, SignalTheme)[0].hash == "ds"
+  doAssert categories.visibleGames(4, SignalTheme).len == 0
+  doAssert categories.filters()[0] == "All"
+  doAssert signalRows(1024, 768, 30, 14).len >= 8
+  for dimensions in [(320, 240), (640, 480), (1024, 768)]:
+    let tray = signalTrayGeometry(dimensions[0], dimensions[1])
+    doAssert tray.romm.x + tray.romm.width < tray.wifi.x
+    doAssert tray.wifi.x + tray.wifi.width < tray.bluetooth.x
+    doAssert tray.bluetooth.x + tray.bluetooth.width < tray.battery.x
+    doAssert tray.battery.x + tray.battery.width <= dimensions[0]
   for dimensions in [(320, 240), (640, 480), (1024, 768)]:
     for position in [0'f32, 0.6'f32, 5.5'f32, 13'f32]:
       var state = LibraryViewState(theme: SignalTheme, page: GamesPage,
-        selected: min(13, position.int), transition: 1, clock: "22:15",
+        selected: min(13, position.int), filter: 2, transition: 1, clock: "22:15",
         signal: SignalMotion(initialized: true, row: position, tab: 1.5))
       let layout = state.pageLayout(index, dimensions[0], dimensions[1])
       for row in signalRows(dimensions[0], dimensions[1], index.games.len, position):
@@ -48,8 +74,8 @@ proc main() =
   let
     red = newImage(160, 210)
     blue = newImage(160, 210)
-    state = LibraryViewState(theme: SignalTheme, page: GamesPage, selected: 5,
-      transition: 1, clock: "22:15")
+    state = LibraryViewState(theme: SignalTheme, page: GamesPage, selected: 5, filter: 2,
+      transition: 1, clock: "22:15", romm: RommSynced, rommCount: 14)
   red.fill(rgba(220, 65, 45, 255))
   blue.fill(rgba(30, 130, 210, 255))
   red.writeFile(root / "artwork/preview.png")
@@ -64,6 +90,17 @@ proc main() =
     topAfter = ui.renderLibrary(paths, index, state, power, 1024, 768, true, @[])
   doAssert bottomBefore.data == bottomAfter.data
   doAssert topBefore.data != topAfter.data
+  var ready = state
+  ready.message = "Ready"
+  doAssert ui.renderLibrary(paths, index, ready, power, 1024, 768, false, @[]).data == bottomAfter.data
+  doAssert ui.renderLibrary(paths, index, ready, power, 1024, 768, true, @[]).data == topAfter.data
+  ready.romm = RommSyncing
+  doAssert ui.renderLibrary(paths, index, ready, power, 1024, 768, true, @[]).data != topAfter.data
+  let actions = signalActions(1024, 768)
+  doAssert state.pageLayout(index, 1024, 768).hitTarget(vec2(
+    (actions[1].x + actions[1].width div 2).float32, (actions[1].y + 26).float32)).action == ShowGameInfo
+  var settings = LibraryViewState(theme: SignalTheme, page: SettingsPage, setting: 1)
+  doAssert settings.selectedTarget().action == ShowBluetooth
   createDir("build")
   let pair = newImage(1024, 1544)
   pair.draw(topAfter)

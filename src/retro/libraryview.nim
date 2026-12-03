@@ -20,7 +20,7 @@ type
     OpenGrimoire, ShowBluetooth, SelectBluetoothDevice, ScanBluetooth,
     PowerBluetooth, ConnectBluetooth, DisconnectBluetooth, ForgetBluetooth,
     ConfirmForgetBluetooth, UseBluetoothAudio, UseSpeakerAudio, ReturnBluetooth,
-    AcceptBluetoothPrompt, RejectBluetoothPrompt, RetryAudio, SpeakerAudio, CancelAudio
+    AcceptBluetoothPrompt, RejectBluetoothPrompt, RetryAudio, SpeakerAudio, CancelAudio, ShowGameInfo
   ViewTarget* = object
     area*: UiRect
     action*: ViewAction
@@ -52,6 +52,8 @@ type
     transition*: float32
     signal*: SignalMotion
     clock*: string
+    romm*: RommTrayState
+    rommCount*: int
   LibraryUi* = ref object
     text: LauncherUi
     covers: Table[string, Image]
@@ -75,6 +77,8 @@ const
   WorkbenchActions* = [TestHardware, ShowSystem, ShowGames, SyncRomm, ShowAppearance,
     ShowSettings, ShowTools]
   SettingsActions* = [ShowWifi, ShowBluetooth, ShowAppearance]
+  SignalSettingsActions* = [ShowWifi, ShowBluetooth, ShowAppearance, ShowSystem,
+    SyncRomm, ShowTools, RebootDevice, ShutdownDevice]
   MinimumWorkbenchItem = 30
   WifiListTop = 150
   ListRowHeight = 38
@@ -86,7 +90,7 @@ const
     "Cancel", "Confirm", "Local save", "RomM save", "", "Settings", "Wi-Fi", "",
     "Scan", "Connect", "Cancel", "Grimoire", "Bluetooth", "", "Scan",
     "Power", "Connect", "Disconnect", "Forget", "Forget", "Use for audio",
-    "Use speakers", "Back", "Confirm", "Cancel", "Retry", "Use speakers", "Cancel"]
+    "Use speakers", "Back", "Confirm", "Cancel", "Retry", "Use speakers", "Cancel", "Info"]
   DefaultText = 0xffffffff'u32
 
 proc newLibraryUi*(): LibraryUi =
@@ -107,8 +111,27 @@ proc label(ui: LibraryUi, image: Image, text: string, x, y: int,
   ## Use the current theme's foreground unless a semantic tint is explicit.
   ui.text.label(image, text, x, y, size, if tint == DefaultText: ui.palette.text else: tint)
 
-proc filters*(index: LibraryIndex): seq[string] =
+proc signalPlatform*(platform: string): string =
+  ## Keep familiar system names separate from backend identifiers.
+  case platform.toLowerAscii()
+  of "nds", "nintendo-ds": "DS"
+  of "app": "Apps"
+  else: platform.toUpperAscii()
+
+proc filters*(index: LibraryIndex, theme = LibraryTheme): seq[string] =
   ## Keep navigation filters stable across scans and metadata updates.
+  if theme == SignalTheme:
+    result = @["Recent", "Apps"]
+    var systems: seq[string]
+    for game in index.games:
+      let name = signalPlatform(game.platform)
+      if name != "Apps" and name notin systems: systems.add name
+    for name in ["DS", "GBA", "GB", "GBC", "NES", "SNES", "N64"]:
+      if name in systems: result.add name
+    for name in systems.sorted():
+      if name notin result: result.add name
+    result.add "Settings"
+    return
   result = @["All", "Recent", "Favourites"]
   for game in index.games:
     let label = game.platform.toUpperAscii()
@@ -124,14 +147,17 @@ proc withApplications*(index: LibraryIndex, config: LibraryConfig): LibraryIndex
       platform: "app", core: "Grimoire", summary: "Voice and touch ACP client.")
   result.games.add index.games
 
-proc visibleGames*(index: LibraryIndex, filter: int): seq[LibraryGame] =
+proc visibleGames*(index: LibraryIndex, filter: int, theme = LibraryTheme): seq[LibraryGame] =
   ## Return shared game identities in the current view's presentation order.
-  let choices = index.filters()
+  let choices = index.filters(theme)
   let selected = choices[clamp(filter, 0, choices.high)]
+  if theme == SignalTheme and selected == "Settings": return
   for game in index.games:
     if selected == "Favourites" and not game.favourite: continue
     if selected == "Recent" and game.lastPlayed == 0: continue
-    if filter >= 3 and game.platform.toUpperAscii() != selected: continue
+    if theme == SignalTheme:
+      if selected != "Recent" and game.platform.signalPlatform() != selected: continue
+    elif filter >= 3 and game.platform.toUpperAscii() != selected: continue
     result.add game
   if selected == "Recent":
     result.sort(proc(a, b: LibraryGame): int = cmp(b.lastPlayed, a.lastPlayed))
@@ -173,8 +199,20 @@ proc pairingLines*(text: string, width, height: int): seq[string] =
 proc pageLayout*(state: LibraryViewState, index: LibraryIndex,
     width, height: int): PageLayout =
   ## Share every interactive rectangle between rendering and pointer handling.
-  let games = index.visibleGames(state.filter)
+  let games = index.visibleGames(state.filter, state.theme)
   result.columns = 1
+  if state.theme == SignalTheme and state.page == SettingsPage:
+    let
+      position = if state.signal.initialized: state.signal.row else: state.setting.float32
+      tabPosition = if state.signal.initialized: state.signal.tab else: index.filters(SignalTheme).high.float32
+    for row in signalRows(width, height, SignalSettingsActions.len, position):
+      result.targets.add target(row.area, SignalSettingsActions[row.index], row.index)
+    for tab in signalTabs(width, height, index.filters(SignalTheme).len, tabPosition):
+      result.targets.add target(tab.area, SelectFilter, tab.index)
+    let actions = signalActions(width, height)
+    result.targets.add target(actions[0], SignalSettingsActions[clamp(state.setting, 0, SignalSettingsActions.high)])
+    result.targets.add target(actions[1], ShowGames)
+    return
   case state.page
   of GamesPage:
     if state.theme == SignalTheme:
@@ -183,11 +221,11 @@ proc pageLayout*(state: LibraryViewState, index: LibraryIndex,
         tabPosition = if state.signal.initialized: state.signal.tab else: state.filter.float32
       for row in signalRows(width, height, games.len, position):
         result.targets.add target(row.area, SelectGame, row.index)
-      for tab in signalTabs(width, height, index.filters().len, tabPosition):
+      for tab in signalTabs(width, height, index.filters(state.theme).len, tabPosition):
         result.targets.add target(tab.area, SelectFilter, tab.index)
       let footer = themeLayout(state.theme, width, height, state.selected, games.len)
       result.targets.add target(footer.play, PlayGame)
-      result.targets.add target(footer.tools, ShowTools)
+      result.targets.add target(footer.tools, ShowGameInfo)
       return
     let layout = themeLayout(state.theme, width, height, state.selected, games.len)
     result.columns = layout.columns
@@ -197,7 +235,7 @@ proc pageLayout*(state: LibraryViewState, index: LibraryIndex,
     result.targets.add target(layout.tools, ShowTools)
     if state.theme == PocketTheme:
       let
-        choices = index.filters()
+        choices = index.filters(state.theme)
         visible = min(choices.len, max(1, width div 100))
         first = clamp(state.filter - visible div 2, 0, max(0, choices.len - visible))
         tabWidth = (width - 32) div visible
@@ -326,7 +364,7 @@ proc moveSelection*(state: var LibraryViewState, index: LibraryIndex,
   case state.page
   of GamesPage:
     state.selected = clamp(state.selected + direction * (if vertical: columns else: 1),
-      0, max(0, index.visibleGames(state.filter).high))
+      0, max(0, index.visibleGames(state.filter, state.theme).high))
   of ToolsPage: state.tool = clamp(state.tool + direction, 0, ToolActions.high)
   of CollectionsPage: state.collection = clamp(state.collection + direction, 0, max(0, index.collections.high))
   of WorkbenchPage:
@@ -335,7 +373,9 @@ proc moveSelection*(state: var LibraryViewState, index: LibraryIndex,
     state.previewTheme = MenuTheme((ord(state.previewTheme) + ThemeNames.len + direction) mod ThemeNames.len)
   of SystemPage: state.scroll = max(0, state.scroll + direction)
   of PowerPage, ConflictPage: state.confirmYes = direction > 0
-  of SettingsPage: state.setting = clamp(state.setting + direction, 0, SettingsActions.high)
+  of SettingsPage:
+    state.setting = clamp(state.setting + direction, 0,
+      if state.theme == SignalTheme: SignalSettingsActions.high else: SettingsActions.high)
   of WifiPage: state.wifi.selected = clamp(state.wifi.selected + direction, 0, max(0, state.wifi.networks.high))
   of BluetoothPage:
     state.bluetooth.selected = clamp(state.bluetooth.selected + direction, 0, state.bluetooth.state.devices.len)
@@ -361,7 +401,9 @@ proc selectedTarget*(state: LibraryViewState): ViewTarget =
     if state.pairingUrl.len > 0: result.action = OpenRommLink
   of PowerPage: result.action = if state.confirmYes: ConfirmPower else: CancelDialog
   of ConflictPage: result.action = if state.confirmYes: UseRemoteSave else: UseLocalSave
-  of SettingsPage: result = ViewTarget(action: SettingsActions[state.setting], index: state.setting)
+  of SettingsPage:
+    result = ViewTarget(action: if state.theme == SignalTheme: SignalSettingsActions[state.setting]
+      else: SettingsActions[state.setting], index: state.setting)
   of WifiPage:
     result = if state.wifi.networks.len > 0:
       ViewTarget(action: SelectWifiNetwork, index: state.wifi.selected) else: ViewTarget(action: RescanWifi)
@@ -722,33 +764,44 @@ proc renderLibrary*(ui: LibraryUi, paths: LibraryPaths, index: LibraryIndex,
   defer: ui.palette = previousPalette
   let
     p = ui.palette
-    games = index.visibleGames(state.filter)
+    games = index.visibleGames(state.filter, state.theme)
     game = if games.len > 0: games[clamp(state.selected, 0, games.high)] else: nil
     areas = state.pageLayout(index, width, height)
   result = newCanvas(width, height)
   result.fill(p.background)
-  if state.theme == SignalTheme and state.page in {GamesPage, GamePage}:
+  if state.theme == SignalTheme and state.page in {GamesPage, GamePage, SettingsPage}:
     if ui.signal == nil: ui.signal = newSignalUi()
+    let
+      settingsView = state.page == SettingsPage
+      setting = SignalSettingsActions[clamp(state.setting, 0, SignalSettingsActions.high)]
+      settingTitle = if setting == ShowTools: "More tools" else: ActionLabels[setting]
     if detailsScreen or state.page == GamePage:
       let
-        network = if state.wifi.status.state == "COMPLETED": "Wi-Fi"
-          elif state.wifi.status.state.len == 0: "Wi-Fi ?" else: "Wi-Fi off"
-        bluetooth = if not state.bluetooth.state.available: "BT --"
-          elif state.bluetooth.state.powered: "BT on" else: "BT off"
-        status = if state.message.len > 0: state.message else: $index.games.len & " library entries"
+        tray = SignalTray(romm: state.romm, count: state.rommCount, clock: state.clock,
+          wifi: if state.wifi.status.state == "COMPLETED": 1
+            elif state.wifi.status.state.len == 0: -1 else: 0,
+          bluetooth: if not state.bluetooth.state.available: -1
+            elif state.bluetooth.state.powered: 1 else: 0)
       ui.signal.drawSignalDetails(result,
-        if game == nil: "Your library" else: game.title,
-        if game == nil: "mono-retro" else: game.platform.toUpperAscii(),
-        if game == nil: "Choose a game or app on the lower screen." else: game.summary,
-        status, network, bluetooth, state.clock,
-        if game == nil: nil else: ui.cover(paths, game), power)
+        if settingsView: settingTitle elif game == nil: "Recent games" else: game.title,
+        if settingsView: "Settings" elif game == nil: "mono-retro" else: game.platform.signalPlatform(),
+        if settingsView: "Configure your handheld. Choose an option on the lower screen."
+          elif game == nil: "Your recently played games will appear here." else: game.summary,
+        if state.error: state.message else: "",
+        if settingsView or game == nil: nil else: ui.cover(paths, game), power, tray)
       if state.page == GamePage and not detailsScreen:
         for item in areas.targets: ui.button(result, item, if item.action == PlayGame: "A: Open" else: "B: Back")
     else:
       var titles: seq[string]
-      for entry in games: titles.add entry.title
-      ui.signal.drawSignalMenu(result, titles, index.filters(), state.selected,
-        state.filter, state.signal, state.message, state.error)
+      if settingsView:
+        for action in SignalSettingsActions:
+          titles.add(if action == ShowTools: "More tools" else: ActionLabels[action])
+      else:
+        for entry in games: titles.add entry.title
+      ui.signal.drawSignalMenu(result, titles, index.filters(state.theme),
+        if settingsView: state.setting else: state.selected,
+        if settingsView: index.filters(state.theme).high else: state.filter,
+        state.signal, state.message, state.error, settingsView)
     return
   ui.toolbar(result, power, if state.page == WifiPasswordPage and state.wifi.networks.len > 0:
     shortText("Password: " & state.wifi.networks[clamp(state.wifi.selected, 0,
@@ -808,7 +861,7 @@ proc renderLibrary*(ui: LibraryUi, paths: LibraryPaths, index: LibraryIndex,
           else: "A: Play")
   elif state.page == GamesPage:
     let
-      choices = index.filters()
+      choices = index.filters(state.theme)
       layout = themeLayout(state.theme, width, height, state.selected, games.len)
     if state.theme == PocketTheme:
       for item in areas.targets:

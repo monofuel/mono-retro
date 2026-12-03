@@ -62,6 +62,9 @@ proc themeLayout*(theme: MenuTheme, width, height, selected, count: int): ThemeL
   result.next = UiRect(x: width div 2, y: 64, width: width div 2, height: 36)
   if theme == SignalTheme:
     result.columns = 1
+    let actions = signalActions(width, height)
+    result.play = actions[0]
+    result.tools = actions[1]
     let rows = signalRows(width, height, count, selected.float32)
     if rows.len > 0: result.first = rows[0].index
     for row in rows: result.cards.add row.area
