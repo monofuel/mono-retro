@@ -4,7 +4,7 @@ import
 
 type
   DeviceKind* = enum
-    genericDevice, rgSpDevice, rgDsPlusDevice, rgDsPlusRocknixDevice
+    genericDevice, rgSpDevice, rgDsPlusDevice, rgDsPlusRocknixDevice, rgSpRocknixDevice
   StickBinding* = object
     label*, device*: string
     x*, y*: uint16
@@ -27,13 +27,16 @@ const
   DefaultAudioPrebufferMs = 30
   MaxAudioPrebufferMs = 100
   RgSpProfile = staticRead("../../profiles/rg-sp.json")
+  RgSpRocknixProfile = staticRead("../../profiles/rg-sp-rocknix.json")
   RgDsPlusProfile = staticRead("../../profiles/rg-ds-plus.json")
   RgDsPlusRocknixProfile = staticRead("../../profiles/rg-ds-plus-rocknix.json")
 
 proc identifyDevice*(compatible: string, inputs: seq[string],
     framebufferSize: string, dsiCount: int): DeviceKind =
   ## Identify supported boards from a combination of hardware signatures.
-  if "anbernic,rg-ds-plus" in compatible and "retrogame_joypad" in inputs and dsiCount == 2:
+  if "anbernic,rg-sp" in compatible and "H700 Gamepad" in inputs:
+    rgSpRocknixDevice
+  elif "anbernic,rg-ds-plus" in compatible and "retrogame_joypad" in inputs and dsiCount == 2:
     rgDsPlusRocknixDevice
   elif "rockchip,rk3568" in compatible and "ANBERNIC-rk3568-keys" in inputs and dsiCount == 2:
     rgDsPlusDevice
@@ -166,11 +169,13 @@ proc parseSettings*(arguments: seq[string], detected = genericDevice): Settings 
       of "auto": device = detected
       of "generic": device = genericDevice
       of "rg-sp": device = rgSpDevice
+      of "rg-sp-rocknix": device = rgSpRocknixDevice
       of "rg-ds-plus": device = rgDsPlusDevice
       of "rg-ds-plus-rocknix": device = rgDsPlusRocknixDevice
       else: raise newException(ValueError, "Unknown device: " & value)
   case device
   of rgSpDevice: result.applyProfile(parseJson(RgSpProfile))
+  of rgSpRocknixDevice: result.applyProfile(parseJson(RgSpRocknixProfile))
   of rgDsPlusDevice: result.applyProfile(parseJson(RgDsPlusProfile))
   of rgDsPlusRocknixDevice: result.applyProfile(parseJson(RgDsPlusRocknixProfile))
   of genericDevice: discard

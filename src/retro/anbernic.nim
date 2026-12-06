@@ -3,7 +3,7 @@ import
 
 const
   AnbernicGamepadNames* = ["ANBERNIC-keys", "ANBERNIC-rk3568-keys",
-    "retrogame_joypad"]
+    "retrogame_joypad", "H700 Gamepad"]
   ButtonMapping = [
     (GamepadA, GamepadB),
     (GamepadB, GamepadA),
@@ -36,6 +36,24 @@ proc remapButtons(buttons: uint64, dsPlus: bool): uint64 =
 
 proc mapAnbernic*(pad: Gamepad): Gamepad =
   ## Keep handheld quirks in the application and use only Paddy's public API.
+  if pad.name == "H700 Gamepad":
+    result = pad
+    let
+      x = 1'u64 shl GamepadX.int
+      y = 1'u64 shl GamepadY.int
+    for index in 0 ..< 3:
+      let buttons = case index
+        of 0: pad.buttons
+        of 1: pad.pressed
+        else: pad.released
+      let mapped = (buttons and not (x or y)) or
+        (if (buttons and x) != 0: y else: 0'u64) or
+        (if (buttons and y) != 0: x else: 0'u64)
+      case index
+      of 0: result.buttons = mapped
+      of 1: result.pressed = mapped
+      else: result.released = mapped
+    return
   if pad.name == "retrogame_joypad":
     result = pad
     result.axes[GamepadLStickY.int] = -pad.axis(GamepadLStickY)

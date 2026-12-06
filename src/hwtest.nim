@@ -7,7 +7,7 @@ import
 const
   Help = """Usage: hwtest [test|info|input|audio|calibrate] [options]
   --profile:PATH    Device JSON profile
-  --device:NAME     auto (default), rg-sp, rg-ds-plus, generic
+  --device:NAME     auto (default), rg-sp, rg-sp-rocknix, rg-ds-plus, generic
   --gamepad:NAME    paddy (default) or raw evdev comparison
   --display:NAME    auto (default), x11, fbdev, drm
   --drm:PATH        DRM device (default /dev/dri/card0)

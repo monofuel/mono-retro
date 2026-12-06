@@ -1,5 +1,5 @@
 import
-  std/strutils,
+  std/[algorithm, os, strutils],
   windy,
   ./[input, pattern, settings, touch]
 
@@ -15,6 +15,24 @@ proc displayBackend*(settings: Settings): string =
   when HasX11: "x11"
   elif HasFbdev: "fbdev"
   else: "drm"
+
+proc resolveDrmDevice*(settings: Settings, sysfs = "/sys/class/drm", devices = "/dev/dri"): string =
+  ## Select the display controller by its connected output, independently of GPU probe order.
+  if settings.drmDevice != "auto": return settings.drmDevice
+  var matches: seq[string]
+  for path in walkFiles(sysfs / "card*-*" / "status"):
+    let
+      name = path.parentDir.extractFilename
+      separator = name.find('-')
+      output = name[separator + 1 .. ^1]
+    if settings.outputs.len > 0 and output notin settings.outputs: continue
+    if readFile(path).strip() != "connected": continue
+    let device = devices / name[0 ..< separator]
+    if device notin matches: matches.add device
+  matches.sort()
+  if matches.len != 1:
+    raise newException(IOError, "Expected one DRM device for the connected display; found " & $matches.len)
+  matches[0]
 
 proc close*(display: Display) =
   var errors: seq[string]
@@ -54,7 +72,7 @@ proc openDisplay*(settings: Settings, initialSize = ivec2(720, 480),
         touchRotation: settings.touchRotation, gpuPixels: gpuPixels)
       if backend == FbdevBackend: options.device = settings.framebuffer
       elif backend == DrmBackend:
-        options.device = settings.drmDevice
+        options.device = settings.resolveDrmDevice()
         if settings.outputs.len > index: options.output = settings.outputs[index]
       if index == 1 and backend != X11Backend and settings.touchName.len > 0:
         let paths = inputPaths(@[settings.touchName])
