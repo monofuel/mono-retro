@@ -1,0 +1,69 @@
+import
+  std/[algorithm, os, strutils]
+
+type
+  LidBoard* = object
+    device*, inputName*, suspendState*, sleepMode*: string
+  LidPolicy* = object
+    initialized, closed, armed, pending: bool
+    deadlineMs: int64
+
+const
+  LidDebounceMs* = 750'i64
+
+proc lidBoard*(device: string): LidBoard =
+  ## Keep suspend policy specific to the supported source-kernel boards.
+  case device
+  of "rg-sp":
+    LidBoard(device: device, inputName: "gpio-keys-lid",
+      suspendState: "freeze", sleepMode: "s2idle")
+  of "rg-ds-plus":
+    LidBoard(device: device, inputName: "gpio-keys-hall",
+      suspendState: "mem", sleepMode: "deep")
+  else: raise newException(ValueError, "Unsupported lid device: " & device)
+
+proc validateBoard*(board: LidBoard, compatible, states, modes: string) =
+  ## Reject the wrong board or an unavailable suspend mode before touching power.
+  if "anbernic," & board.device notin compatible.split('\0'):
+    raise newException(IOError, "Lid profile does not match the device tree")
+  if board.suspendState notin states.splitWhitespace():
+    raise newException(IOError, "Kernel does not support " & board.suspendState)
+  if board.suspendState == "mem" and "[" & board.sleepMode & "]" notin modes.splitWhitespace():
+    raise newException(IOError, "Expected selected sleep mode: " & board.sleepMode)
+
+proc lidInput*(board: LidBoard, sysfs = "/sys/class/input", devices = "/dev/input"): string =
+  ## Find the exact lid sensor independently of input event numbering.
+  var matches: seq[string]
+  for path in walkFiles(sysfs / "event*/device/name"):
+    if readFile(path).strip() == board.inputName:
+      matches.add devices / path.parentDir.parentDir.extractFilename()
+  matches.sort()
+  if matches.len != 1:
+    raise newException(IOError, "Expected one " & board.inputName & "; found " & $matches.len)
+  matches[0]
+
+proc observe*(policy: var LidPolicy, closed: bool, nowMs: int64) =
+  ## Debounce closure, and rearm only after observing an open lid.
+  if not policy.initialized:
+    policy.armed = true
+  if not closed:
+    policy.armed = true
+    policy.pending = false
+  elif policy.armed and (not policy.initialized or not policy.closed):
+    policy.pending = true
+    policy.deadlineMs = nowMs + LidDebounceMs
+  policy.closed = closed
+  policy.initialized = true
+
+proc waitMs*(policy: LidPolicy, nowMs: int64): int =
+  ## Block indefinitely while idle, or until the pending closure is stable.
+  if not policy.pending: -1
+  else: int(max(0'i64, policy.deadlineMs - nowMs))
+
+proc takeSuspend*(policy: var LidPolicy, nowMs: int64): bool =
+  ## Consume one close request without a wake-while-closed suspend loop.
+  if not policy.pending or not policy.closed or nowMs < policy.deadlineMs:
+    return false
+  policy.pending = false
+  policy.armed = false
+  true
