@@ -161,7 +161,9 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
 
   proc startJob(command: string, extra: seq[string] = @[], background = false) =
     ## Delegate network and scan work to the same CLI available to humans.
-    if job != nil: raise newException(IOError, "Library operation is already running")
+    if job != nil:
+      if jobBackground and jobKind == "startup-probe": cancelJob()
+      else: raise newException(IOError, "Library operation is already running")
     if wifiKind == "connect" and wifiJob != nil:
       raise newException(IOError, "Wi-Fi is changing; try again when it finishes")
     if fileExists(progressPath): removeFile(progressPath)
@@ -172,7 +174,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
     jobBackground = background
     if command in ["sync", "sync-saves", "pair", "select", "resolve"]:
       state.romm = RommSyncing
-    state.busy = true
+    state.busy = command != "probe"
     state.error = false
     state.message = if background: "" else: "Working…"
     dirty = true
