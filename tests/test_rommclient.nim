@@ -51,6 +51,8 @@ proc serve(root: string) =
         response = $(%*{"detail": mode})
     elif not authorized:
       status = "401 Unauthorized"
+    elif path == "/api/unavailable":
+      status = "503 Service Unavailable"
     elif path == "/api/collections":
       response = "[{\"id\":7,\"name\":\"Handheld games\"}]"
     elif path.startsWith("/api/roms/by-hash"):
@@ -216,7 +218,19 @@ proc main() =
   doAssert readFile(download) == "keep existing"
   let offline = newRommClient("http://127.0.0.1:1")
   defer: offline.close()
-  rejected(proc() = discard offline.jsonRequest("GET", "/api/collections"))
+  var unavailable = false
+  try: discard offline.jsonRequest("GET", "/api/collections")
+  except RommUnavailableError: unavailable = true
+  doAssert unavailable
+  unavailable = false
+  try: discard connected.jsonRequest("GET", "/api/unavailable")
+  except RommUnavailableError: unavailable = true
+  doAssert unavailable
+  var rejectedAuth = false
+  try: discard client.jsonRequest("GET", "/api/collections")
+  except RommUnavailableError: doAssert false, "Authorization must not be classified as offline"
+  except IOError: rejectedAuth = true
+  doAssert rejectedAuth
   rejected(proc() = offline.download("/api/unreachable", download, 10))
   doAssert readFile(download) == "keep existing"
   discard connected.request("GET", "/api/not-found")

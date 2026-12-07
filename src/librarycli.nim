@@ -137,6 +137,7 @@ proc main() =
     stdout.writeLine($result)
   except CatchableError as error:
     let node = %*{"message": error.msg, "running": false, "error": true}
+    node["offline"] = %(error of RommUnavailableError)
     if progressPath.len > 0: writeSave(progressPath, $node)
     stderr.writeLine($node)
     quit(1)

@@ -17,6 +17,7 @@ const
   StickThreshold = 0.6'f32
   StartupNetworkWaitSeconds = 60
   NetworkProbeIntervalMs = 3000
+  OfflineRetryIntervalMs = 30_000
   WifiStatusIntervalMs = 2000
   WifiConnectTimeoutSeconds = 45
   WifiPasswordLimit = 64
@@ -80,6 +81,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
     job: Process
     browserJob: Process
     jobKind: string
+    jobBackground: bool
     wifiJob: Process
     wifiKind: string
     keepWifiMessage: bool
@@ -157,7 +159,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
     if fileExists(progressPath): removeFile(progressPath)
     removeDir(jobDirectory)
 
-  proc startJob(command: string, extra: seq[string] = @[]) =
+  proc startJob(command: string, extra: seq[string] = @[], background = false) =
     ## Delegate network and scan work to the same CLI available to humans.
     if job != nil: raise newException(IOError, "Library operation is already running")
     if wifiKind == "connect" and wifiJob != nil:
@@ -167,11 +169,12 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       "--config:" & paths.config, "--progress:" & progressPath,
       "--name:" & settings.title] & extra, options = {poParentStreams})
     jobKind = command
+    jobBackground = background
     if command in ["sync", "sync-saves", "pair", "select", "resolve"]:
       state.romm = RommSyncing
     state.busy = true
     state.error = false
-    state.message = "Working…"
+    state.message = if background: "" else: "Working…"
     dirty = true
 
   proc startWifi(command: string, extra: seq[string] = @[], password = "") =
@@ -483,7 +486,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
     game.lastPlayed = getTime().toUnix
     paths.saveIndex(storedIndex)
     lock.close()
-    if fileExists(paths.credentials): startJob("sync")
+    if fileExists(paths.credentials): startJob("sync", background = true)
 
   proc launchTester() =
     ## Share output readiness and orderly child handoff with game launches.
@@ -734,7 +737,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
     reload()
     refreshAudioSelection()
     if state.bluetooth.audioAddress.len > 0: sendBluetooth("status")
-    startJob("scan")
+    startJob("scan", background = true)
   except CatchableError as error:
     state.message = error.msg
     state.error = true
@@ -756,7 +759,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
         let message = progress.stringField("message")
         if desktop and jobKind == "pair" and isPairingLink(message, config.rommUrl):
           state.pairingUrl = message
-        if message != state.message and not (jobKind == "pair" and state.error):
+        if not jobBackground and message != state.message and not (jobKind == "pair" and state.error):
           state.message = message
           dirty = true
       if not job.running():
@@ -765,26 +768,31 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
         job = nil
         state.pairingUrl = ""
         state.busy = false
+        let
+          result = if fileExists(progressPath): parseFile(progressPath) else: newJObject()
+          unavailable = result.hasKey("offline") and result["offline"].kind == JBool and result["offline"].getBool()
         state.error = code != 0
         if jobKind in ["sync", "sync-saves", "pair", "select", "resolve"]:
           state.romm = if code == 0: RommSynced else: RommFailed
         elif jobKind == "startup-probe" and code != 0:
           state.romm = RommOffline
-        if code != 0 and (not fileExists(progressPath) or
-            not parseFile(progressPath).hasKey("error")):
-          state.message = "Library operation failed (code " & $code & "); see the launcher log"
+        if code != 0:
+          state.message = result.stringField("message",
+            "Library operation failed (code " & $code & "); see the launcher log")
         try:
           if jobKind == "startup-probe":
             if code == 0:
               waitingForNetwork = false
-              startJob("sync")
-            else:
-              waitingForNetwork = getMonoTime() < networkDeadline
-              networkProbeAt = getMonoTime() + initDuration(milliseconds = NetworkProbeIntervalMs)
+              startJob("sync", background = true)
+            elif unavailable:
+              waitingForNetwork = true
+              let retryMs = if getMonoTime() < networkDeadline: NetworkProbeIntervalMs else: OfflineRetryIntervalMs
+              networkProbeAt = getMonoTime() + initDuration(milliseconds = retryMs)
               state.error = false
-              state.message = if waitingForNetwork:
-                "RomM offline; waiting for network. Local games are available."
-              else: "RomM offline; local games are available. Use Sync now to retry."
+              state.message = ""
+            else:
+              waitingForNetwork = false
+              state.romm = RommFailed
           else:
             reload()
             for game in index.games:
@@ -805,6 +813,12 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
                 if state.page == AppearancePage: state.appearanceReturn = CollectionsPage
                 else: state.page = CollectionsPage
               startJob("sync")
+          if code != 0 and jobKind != "startup-probe" and jobBackground and unavailable:
+            state.romm = RommOffline
+            state.error = false
+            state.message = ""
+            waitingForNetwork = true
+            networkProbeAt = getMonoTime() + initDuration(milliseconds = OfflineRetryIntervalMs)
         except CatchableError as error:
           state.message = error.msg
           state.error = true
@@ -883,7 +897,7 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       state.wifi.error = failed
       wifiStatusAt = getMonoTime() + initDuration(milliseconds = WifiStatusIntervalMs)
     if waitingForNetwork and job == nil and wifiKind != "connect" and getMonoTime() >= networkProbeAt:
-      startJob("probe")
+      startJob("probe", background = true)
       jobKind = "startup-probe"
     if volume != nil:
       let nowNs = getMonoTime().ticks

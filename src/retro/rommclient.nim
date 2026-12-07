@@ -4,6 +4,7 @@ import
   ./[gamelibrary, playersave]
 
 type
+  RommUnavailableError* = object of IOError
   RommCredentials* = object
     origin*, token*, deviceId*: string
   RommClient* = ref object
@@ -98,7 +99,7 @@ proc request*(client: RommClient, verb, path: string, body = ""): Response =
     result = client.curl.makeRequest(verb, client.credentials.origin & path,
       fields, body, timeout = RequestTimeout)
   except CatchableError:
-    raise newException(IOError, "Cannot reach RomM; local games remain available")
+    raise newException(RommUnavailableError, "Cannot reach RomM; local games remain available")
   if not result.url.startsWith(client.credentials.origin & "/api/"):
     raise newException(IOError, "RomM redirected an API request")
 
@@ -106,6 +107,8 @@ proc jsonRequest*(client: RommClient, verb, path: string, body = ""): JsonNode =
   ## Interpret only successful API replies; never print response bodies or tokens.
   let response = client.request(verb, path, body)
   if response.code notin 200 .. 299:
+    if response.code in 500 .. 599:
+      raise newException(RommUnavailableError, "RomM is temporarily unavailable (HTTP " & $response.code & ")")
     if response.code == 401: raise newException(IOError, "RomM authorization expired or was revoked; reconnect")
     if response.code == 403: raise newException(IOError, "RomM authorization lacks required permissions")
     raise newException(IOError, "RomM request failed (HTTP " & $response.code & ")")
