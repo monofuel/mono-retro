@@ -3,9 +3,11 @@
   "batterySupply": "battery",
   "display": "drm",
   "drmDevice": "auto",
-  "outputs": ["DPI-1"],
-  "audioDevice": "default",
-  "inputNames": ["H700 Gamepad", "gpio-keys", "axp717-pek"],
+  "outputs": ["DSI-1"],
+  "audioDevice": "mono_retro_rg_sp_rocknix",
+  "volumeCard": "Codec",
+  "volumeControls": ["DAC"],
+  "inputNames": ["H700 Gamepad", "gpio-keys-volume", "axp20x-pek"],
   "rotation": 0,
   "toneKey": 315,
   "bindings": [
@@ -24,7 +26,7 @@
     {"label":"SELECT", "device":"H700 Gamepad", "kind":1, "code":314, "value":1},
     {"label":"START", "device":"H700 Gamepad", "kind":1, "code":315, "value":1},
     {"label":"MENU", "device":"H700 Gamepad", "kind":1, "code":316, "value":1},
-    {"label":"VOL-", "device":"gpio-keys", "kind":1, "code":114, "value":1},
-    {"label":"VOL+", "device":"gpio-keys", "kind":1, "code":115, "value":1}
+    {"label":"VOL-", "device":"gpio-keys-volume", "kind":1, "code":114, "value":1},
+    {"label":"VOL+", "device":"gpio-keys-volume", "kind":1, "code":115, "value":1}
   ]
 }
