@@ -3,7 +3,7 @@ import
   paddy, pixie, windy,
   ../touchkeyboard,
   ./[anbernic, audioroute, bluetooth, bluetoothworker, browser, display, gamepad, gamelibrary, input, libraryview,
-    menu, menuthemes, powercontrol, settings, signaltheme, systeminfo, systemvolume,
+    lidsettings, menu, menuthemes, powercontrol, settings, signaltheme, systeminfo, systemvolume,
     testerprocess, volumeui, wifi]
 
 type
@@ -539,6 +539,25 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
       if state.page == BluetoothPage: sendBluetooth("cancel")
       state.page = SettingsPage
       if state.theme == SignalTheme: state.filter = index.filters(SignalTheme).high
+    of ShowQuickSettings:
+      state.lidAvailable = not desktop and detectDevice() in {rgSpRocknixDevice, rgDsPlusRocknixDevice} and
+        fileExists(LidHelperPath)
+      state.sleepWhileCharging = loadLidSettings().sleepWhileCharging
+      state.page = QuickSettingsPage
+    of ToggleSleepCharging:
+      if state.lidAvailable:
+        let requested = not state.sleepWhileCharging
+        let device = if detectDevice() == rgSpRocknixDevice: "rg-sp" else: "rg-ds-plus"
+        let outcome = execCmdEx(quoteShellCommand(@["sudo", "-n", LidHelperPath,
+          "--device:" & device,
+          "--sleep-while-charging:" & (if requested: "on" else: "off")]))
+        if outcome.exitCode != 0:
+          state.error = true
+          state.message = "Could not save lid setting: " & outcome.output.strip()
+        else:
+          state.sleepWhileCharging = loadLidSettings().sleepWhileCharging
+          state.error = false
+          state.message = ""
     of ShowBluetooth:
       refreshAudioSelection()
       state.page = BluetoothPage
@@ -1014,8 +1033,9 @@ proc runLibrary*(root, configPath: string, displayArguments: seq[string],
           if action == Favourite and state.page == BluetoothPage:
             activate(ViewTarget(action: PowerBluetooth))
             continue
-        if action == GoBack and state.page in {SettingsPage, WifiPage, WifiConfirmPage}:
-          if state.page == WifiConfirmPage: state.page = WifiPage
+        if action == GoBack and state.page in {SettingsPage, QuickSettingsPage, WifiPage, WifiConfirmPage}:
+          if state.page == QuickSettingsPage: state.page = SettingsPage
+          elif state.page == WifiConfirmPage: state.page = WifiPage
           elif state.page == WifiPage and wifiKind == "connect":
             stopWifiJob()
             state.wifi.message = "Cancelling; restoring the previous connection…"

@@ -3,7 +3,9 @@
 `mono-retro-lid` is a small Linux service independent of the menu, player and
 graphics backend. It listens to the real `SW_LID` switch without grabbing any
 input devices. Closing for 750 ms requests kernel suspend; opening the lid
-wakes through the board's GPIO wake source. Games and their memory remain in
+wakes through the board's GPIO wake source. Both backlights are blanked as soon
+as closure is observed, independently of whether real suspend is requested.
+Games and their memory remain in
 RAM. This is not a save-state or a shutdown, and does not unmount the games card.
 
 | Device | Sensor | Kernel request | Sleep mode |
@@ -20,10 +22,32 @@ its lighter mode still freezes applications and suspends devices.
 Current switch state is read with `EVIOCGSW`, including after dropped input
 events and resume. Fast close/open cancels the pending action. The kernel
 `wakeup_count` handshake prevents a lid-open event racing suspend entry.
-After resume or a failed request, an open lid must be observed before another
-closure can request sleep, preventing repeated suspend loops. A file lock
+After a successful resume with the lid still closed, the service requests
+sleep again after two seconds. A failed request waits for an open lid or a
+change in charging policy before retrying. Three consecutive wakes with less
+than two seconds actually asleep suppress further retries until opening or a
+charging-policy change; the screens stay off. Suspend duration uses the
+difference between Linux boottime and monotonic clocks, excluding time spent
+in driver callbacks. A file lock
 prevents two daemon instances. Errors are logged rather than reported as
-successful sleep. Idle operation blocks on input, without periodic polling.
+successful sleep. With the lid open the service blocks on input. While closed
+it checks charger/preferences at most once a second so unplugging can request
+sleep without another lid event.
+
+## Quick settings
+
+Open **Settings → Quick settings → Sleep while charging**. A or touch toggles
+the setting; B or Back returns to Settings. The default is **On**, preserving
+real suspend on battery and charger. With **Off**, closing while plugged in
+only blanks the backlights; unplugging while still closed requests suspend.
+It does not pause running games or mute audio in this awake mode.
+
+The setting is OS-local at `/var/lib/mono-retro/lid.json`, written atomically
+by the privileged lid helper, and is independent of games-card data. The menu
+does not write sysfs or restart the service. PCs show the controls as unavailable.
+Screen blanking uses each panel's `bl_power`, preserving brightness and restoring
+the previous power state when opened. Resume while still closed reasserts blanking.
+The service releases its blanking on orderly stop or error cleanup.
 
 Device PM callbacks run serially during the request (`pm_async=0`), then the
 previous value is restored. The first DS Plus deep-sleep trial with parallel
@@ -32,12 +56,13 @@ The RG SP kernel already defaults to serial callbacks. The DS Plus DTB also
 needs the overlay's hall-debounce wake fix when using source-built TF-A; mode
 advertisement alone does not prove working lid wake.
 
-No launcher restart, game termination, synthetic input, audio playback, Wi-Fi
+No game termination, synthetic input, audio playback, Wi-Fi
 reconfiguration, governor change or bootloader modification is involved.
-The kernel drivers own screen, audio and radio suspend/resume. Charging and
+The kernel drivers own display, audio and radio suspend/resume; the lid service
+only controls backlight power while closed. Charging and
 wake sources retain the existing configuration. A power-button or other
-enabled wake source can also wake the unit; closing the lid again after
-opening rearms normal sleep.
+enabled wake source can also wake the unit. Such a wake no longer leaves it
+lit indefinitely with the lid closed.
 
 ## Build and install
 
@@ -47,6 +72,8 @@ Use the project's Nimby dependencies and shipped compiler settings:
 nim c -o:build/mono-retro-lid src/lidpower.nim
 nim r tests/test_lidpolicy.nim
 nim r tests/test_lidpower.nim
+nim r tests/test_lidsettings.nim
+nim r tests/test_quicksettings.nim
 ```
 
 For the ARM cross build, use the same compiler/sysroot and

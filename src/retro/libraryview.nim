@@ -8,7 +8,7 @@ type
   LibraryPage* = enum
     GamesPage, ToolsPage, CollectionsPage, GamePage, SystemPage, PairPage,
     PowerPage, ConflictPage, WorkbenchPage, AppearancePage, SettingsPage,
-    WifiPage, WifiPasswordPage, WifiConfirmPage, BluetoothPage, BluetoothDevicePage,
+    QuickSettingsPage, WifiPage, WifiPasswordPage, WifiConfirmPage, BluetoothPage, BluetoothDevicePage,
     BluetoothPromptPage, BluetoothKeyboardPage, BluetoothForgetPage, AudioUnavailablePage
   ViewAction* = enum
     NoViewAction, SelectGame, PlayGame, ShowGames, ShowTools, TestHardware,
@@ -17,7 +17,7 @@ type
     ApplyTheme, CancelAppearance, PreviousFilter, NextFilter, ToggleCollection,
     CancelDialog, ConfirmPower, UseLocalSave, UseRemoteSave, SelectFilter,
     ShowSettings, ShowWifi, SelectWifiNetwork, RescanWifi, ConnectWifi, CancelWifi,
-    OpenGrimoire, ShowBluetooth, SelectBluetoothDevice, ScanBluetooth,
+    ShowQuickSettings, ToggleSleepCharging, OpenGrimoire, ShowBluetooth, SelectBluetoothDevice, ScanBluetooth,
     PowerBluetooth, ConnectBluetooth, DisconnectBluetooth, ForgetBluetooth,
     ConfirmForgetBluetooth, UseBluetoothAudio, UseSpeakerAudio, ReturnBluetooth,
     AcceptBluetoothPrompt, RejectBluetoothPrompt, RetryAudio, SpeakerAudio, CancelAudio, ShowGameInfo
@@ -54,6 +54,7 @@ type
     clock*: string
     romm*: RommTrayState
     rommCount*: int
+    lidAvailable*, sleepWhileCharging*: bool
   LibraryUi* = ref object
     text: LauncherUi
     covers: Table[string, Image]
@@ -76,8 +77,8 @@ const
     ConnectRomm, SyncRomm, DisconnectRomm, RebootDevice, ShutdownDevice, RescanGames]
   WorkbenchActions* = [TestHardware, ShowSystem, ShowGames, SyncRomm, ShowAppearance,
     ShowSettings, ShowTools]
-  SettingsActions* = [ShowWifi, ShowBluetooth, ShowAppearance]
-  SignalSettingsActions* = [ShowWifi, ShowBluetooth, ShowAppearance, ShowSystem,
+  SettingsActions* = [ShowWifi, ShowBluetooth, ShowAppearance, ShowQuickSettings]
+  SignalSettingsActions* = [ShowWifi, ShowBluetooth, ShowAppearance, ShowQuickSettings, ShowSystem,
     SyncRomm, ShowTools, RebootDevice, ShutdownDevice]
   MinimumWorkbenchItem = 30
   WifiListTop = 150
@@ -88,7 +89,7 @@ const
     "Sync now", "Disconnect RomM", "Reboot", "Shut down", "Rescan games",
     "Appearance", "", "Apply", "Cancel", "Previous filter", "Next filter", "",
     "Cancel", "Confirm", "Local save", "RomM save", "", "Settings", "Wi-Fi", "",
-    "Scan", "Connect", "Cancel", "Grimoire", "Bluetooth", "", "Scan",
+    "Scan", "Connect", "Cancel", "Quick settings", "Sleep while charging", "Grimoire", "Bluetooth", "", "Scan",
     "Power", "Connect", "Disconnect", "Forget", "Forget", "Use for audio",
     "Use speakers", "Back", "Confirm", "Cancel", "Retry", "Use speakers", "Cancel", "Info"]
   DefaultText = 0xffffffff'u32
@@ -272,9 +273,18 @@ proc pageLayout*(state: LibraryViewState, index: LibraryIndex,
         width: width - 32, height: 38),
         if state.page == ToolsPage: ToolActions[item] else: ToggleCollection, item)
   of SettingsPage:
-    for item, action in SettingsActions:
-      result.targets.add target(UiRect(x: 16, y: 115 + item * ListRowStep,
-        width: width - 32, height: ListRowHeight), action, item)
+    let
+      rows = max(1, (height - 150) div ListRowStep)
+      first = max(0, state.setting - rows + 1)
+    for item in first ..< min(SettingsActions.len, first + rows):
+      result.targets.add target(UiRect(x: 16, y: 115 + (item - first) * ListRowStep,
+        width: width - 32, height: ListRowHeight), SettingsActions[item], item)
+  of QuickSettingsPage:
+    if state.lidAvailable:
+      result.targets.add target(UiRect(x: 16, y: 115, width: width - 32,
+        height: ListRowHeight), ToggleSleepCharging)
+    result.targets.add target(UiRect(x: 16, y: height - 60, width: width - 32,
+      height: ListRowHeight), ShowSettings)
   of BluetoothPage:
     let
       rows = max(1, (height - 196) div ListRowStep)
@@ -404,6 +414,8 @@ proc selectedTarget*(state: LibraryViewState): ViewTarget =
   of SettingsPage:
     result = ViewTarget(action: if state.theme == SignalTheme: SignalSettingsActions[state.setting]
       else: SettingsActions[state.setting], index: state.setting)
+  of QuickSettingsPage:
+    result.action = if state.lidAvailable: ToggleSleepCharging else: ShowSettings
   of WifiPage:
     result = if state.wifi.networks.len > 0:
       ViewTarget(action: SelectWifiNetwork, index: state.wifi.selected) else: ViewTarget(action: RescanWifi)
@@ -848,6 +860,25 @@ proc renderLibrary*(ui: LibraryUi, paths: LibraryPaths, index: LibraryIndex,
       for position, item in areas.targets:
         ui.button(result, item, ActionLabels[item.action], position == state.workbench)
       ui.label(result, "A: Open   Start: Menu   B: Games", 16, height - 52, 14, p.muted)
+  elif state.page == QuickSettingsPage:
+    ui.label(result, "Quick settings", 24, 80, 23, p.accent)
+    if detailsScreen:
+      ui.label(result, "Lid closed: screens always off.", 24, 142, 18)
+      ui.label(result, "On battery: suspend.", 24, 180, 18)
+      ui.label(result, "Plugged in: " & (if state.sleepWhileCharging: "suspend." else: "stay awake, screens off."),
+        24, 218, 18)
+    else:
+      for item in areas.targets:
+        ui.button(result, item, if item.action == ToggleSleepCharging:
+          "Sleep while charging: " & (if state.sleepWhileCharging: "On" else: "Off")
+          else: "Back", item.action == ToggleSleepCharging)
+      let text = if not state.lidAvailable: "Lid controls require a supported handheld."
+        elif state.sleepWhileCharging: "Closed lid: suspend, even when plugged in."
+        else: "Plugged in: screens off. Unplugged: suspend."
+      var y = 174
+      for line in text.wrapWords(max(18, (width - 48) div 10)).splitLines():
+        if y + 25 < height - 70: ui.label(result, line, 24, y, 17, p.muted)
+        y += 25
   elif state.page in {SettingsPage, WifiPage, WifiConfirmPage, WifiPasswordPage}:
     ui.drawWifi(result, state, areas, width, height, detailsScreen)
   elif state.page in {BluetoothPage, BluetoothDevicePage, BluetoothPromptPage,

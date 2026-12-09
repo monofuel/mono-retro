@@ -61,3 +61,42 @@ var initiallyClosed: LidPolicy
 initiallyClosed.observe(true, 0)
 doAssert initiallyClosed.takeSuspend(LidDebounceMs)
 doAssert not initiallyClosed.takeSuspend(2 * LidDebounceMs)
+
+# A successful wake while closed is distinct from a failed suspend.
+var resumedClosed: LidPolicy
+resumedClosed.observe(true, 0)
+doAssert resumedClosed.takeSuspend(LidDebounceMs)
+resumedClosed.resumed(true, 1000, 60_000)
+resumedClosed.observe(true, 1001)
+doAssert not resumedClosed.takeSuspend(1000 + LidResumeDelayMs - 1)
+doAssert resumedClosed.takeSuspend(1000 + LidResumeDelayMs)
+# Failed requests stay blocked until opening, as before.
+resumedClosed.observe(true, 20_000)
+doAssert not resumedClosed.takeSuspend(30_000)
+
+# Charging without sleep still allows unplugging to sleep without a lid event.
+var charging: LidPolicy
+charging.observe(true, 0, charging = true, sleepWhileCharging = false)
+doAssert not charging.takeSuspend(10_000)
+charging.observe(true, 11_000, charging = false, sleepWhileCharging = false)
+doAssert charging.takeSuspend(11_000 + LidDebounceMs)
+charging.resumed(true, 12_000, 60_000)
+charging.observe(true, 12_001, charging = true, sleepWhileCharging = false)
+doAssert not charging.takeSuspend(20_000)
+charging.observe(true, 21_000, charging = true, sleepWhileCharging = true)
+doAssert charging.takeSuspend(21_000 + LidDebounceMs)
+
+# A persistent wake source must not create an unbounded rapid retry loop.
+var storm: LidPolicy
+storm.observe(true, 0)
+var now = LidDebounceMs
+for attempt in 0 ..< LidFastWakeLimit:
+  doAssert storm.takeSuspend(now)
+  storm.resumed(true, now, 100)
+  now += LidResumeDelayMs
+  storm.observe(true, now)
+doAssert storm.wakeStorm()
+doAssert not storm.takeSuspend(now + 60_000)
+storm.observe(false, now + 60_001)
+storm.observe(true, now + 60_002)
+doAssert storm.takeSuspend(now + 60_002 + LidDebounceMs)

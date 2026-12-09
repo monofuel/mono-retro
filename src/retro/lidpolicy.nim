@@ -5,11 +5,14 @@ type
   LidBoard* = object
     device*, inputName*, suspendState*, sleepMode*: string
   LidPolicy* = object
-    initialized, closed, armed, pending: bool
+    initialized, closed, armed, pending, eligible: bool
     deadlineMs: int64
+    fastWakes: int
 
 const
   LidDebounceMs* = 750'i64
+  LidResumeDelayMs* = 2000'i64
+  LidFastWakeLimit* = 3
 
 proc lidBoard*(device: string): LidBoard =
   ## Keep suspend policy specific to the supported source-kernel boards.
@@ -42,18 +45,41 @@ proc lidInput*(board: LidBoard, sysfs = "/sys/class/input", devices = "/dev/inpu
     raise newException(IOError, "Expected one " & board.inputName & "; found " & $matches.len)
   matches[0]
 
-proc observe*(policy: var LidPolicy, closed: bool, nowMs: int64) =
-  ## Debounce closure, and rearm only after observing an open lid.
+proc observe*(policy: var LidPolicy, closed: bool, nowMs: int64,
+    charging = false, sleepWhileCharging = true) =
+  ## Debounce closure and changes to whether charging permits real suspend.
+  let eligible = closed and (not charging or sleepWhileCharging)
   if not policy.initialized:
     policy.armed = true
   if not closed:
     policy.armed = true
     policy.pending = false
-  elif policy.armed and (not policy.initialized or not policy.closed):
+    policy.fastWakes = 0
+  elif eligible != policy.eligible:
+    policy.armed = true
+    policy.pending = false
+    policy.fastWakes = 0
+  if eligible and policy.armed and not policy.pending:
     policy.pending = true
     policy.deadlineMs = nowMs + LidDebounceMs
+  if not eligible: policy.pending = false
   policy.closed = closed
+  policy.eligible = eligible
   policy.initialized = true
+
+proc resumed*(policy: var LidPolicy, closed: bool, nowMs, sleptMs: int64) =
+  ## Resleep after an unwanted wake, but stop a rapid wake storm until reopening.
+  policy.fastWakes = if sleptMs < LidResumeDelayMs: policy.fastWakes + 1 else: 0
+  if not closed:
+    policy.observe(false, nowMs)
+  elif policy.fastWakes < LidFastWakeLimit:
+    policy.armed = true
+    policy.pending = policy.eligible
+    policy.deadlineMs = nowMs + LidResumeDelayMs
+
+proc wakeStorm*(policy: LidPolicy): bool =
+  ## Report a bounded retry stop separately from an ordinary successful resume.
+  policy.fastWakes >= LidFastWakeLimit
 
 proc waitMs*(policy: LidPolicy, nowMs: int64): int =
   ## Block indefinitely while idle, or until the pending closure is stable.
