@@ -7,12 +7,14 @@ type
   LidPolicy* = object
     initialized, closed, armed, pending, eligible: bool
     deadlineMs: int64
-    fastWakes: int
+    fastWakes, busyRetries: int
 
 const
   LidDebounceMs* = 750'i64
   LidResumeDelayMs* = 2000'i64
   LidFastWakeLimit* = 3
+  LidBusyRetryLimit* = 4
+  LidBusyRetryMs* = 3000'i64
 
 proc lidBoard*(device: string): LidBoard =
   ## Keep suspend policy specific to the supported source-kernel boards.
@@ -55,10 +57,12 @@ proc observe*(policy: var LidPolicy, closed: bool, nowMs: int64,
     policy.armed = true
     policy.pending = false
     policy.fastWakes = 0
+    policy.busyRetries = 0
   elif eligible != policy.eligible:
     policy.armed = true
     policy.pending = false
     policy.fastWakes = 0
+    policy.busyRetries = 0
   if eligible and policy.armed and not policy.pending:
     policy.pending = true
     policy.deadlineMs = nowMs + LidDebounceMs
@@ -69,6 +73,7 @@ proc observe*(policy: var LidPolicy, closed: bool, nowMs: int64,
 
 proc resumed*(policy: var LidPolicy, closed: bool, nowMs, sleptMs: int64) =
   ## Resleep after an unwanted wake, but stop a rapid wake storm until reopening.
+  policy.busyRetries = 0
   policy.fastWakes = if sleptMs < LidResumeDelayMs: policy.fastWakes + 1 else: 0
   if not closed:
     policy.observe(false, nowMs)
@@ -80,6 +85,15 @@ proc resumed*(policy: var LidPolicy, closed: bool, nowMs, sleptMs: int64) =
 proc wakeStorm*(policy: LidPolicy): bool =
   ## Report a bounded retry stop separately from an ordinary successful resume.
   policy.fastWakes >= LidFastWakeLimit
+
+proc retryBusy*(policy: var LidPolicy, nowMs: int64): bool =
+  ## Allow transient wake-pending failures to settle, with bounded exponential waits.
+  if not policy.eligible or policy.busyRetries >= LidBusyRetryLimit: return false
+  policy.deadlineMs = nowMs + (LidBusyRetryMs shl policy.busyRetries)
+  inc policy.busyRetries
+  policy.armed = true
+  policy.pending = true
+  true
 
 proc waitMs*(policy: LidPolicy, nowMs: int64): int =
   ## Block indefinitely while idle, or until the pending closure is stable.

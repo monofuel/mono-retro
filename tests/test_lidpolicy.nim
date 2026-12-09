@@ -100,3 +100,28 @@ doAssert not storm.takeSuspend(now + 60_000)
 storm.observe(false, now + 60_001)
 storm.observe(true, now + 60_002)
 doAssert storm.takeSuspend(now + 60_002 + LidDebounceMs)
+
+# The kernel can reject a resuspend while resume-related wake events settle.
+var busy: LidPolicy
+busy.observe(true, 0)
+var retryAt = LidDebounceMs
+doAssert busy.takeSuspend(retryAt)
+for attempt in 0 ..< LidBusyRetryLimit:
+  doAssert busy.retryBusy(retryAt)
+  let delay = LidBusyRetryMs shl attempt
+  doAssert busy.waitMs(retryAt) == delay
+  busy.observe(true, retryAt + delay - 1)
+  doAssert not busy.takeSuspend(retryAt + delay - 1)
+  retryAt += delay
+  doAssert busy.takeSuspend(retryAt)
+doAssert not busy.retryBusy(retryAt)
+busy.observe(true, retryAt + 60_000)
+doAssert not busy.takeSuspend(retryAt + 60_000)
+busy.observe(false, retryAt + 60_001)
+busy.observe(true, retryAt + 60_002)
+doAssert busy.takeSuspend(retryAt + 60_002 + LidDebounceMs)
+doAssert busy.retryBusy(retryAt + 60_003 + LidDebounceMs)
+# Turning charging sleep off cancels an already scheduled busy retry.
+busy.observe(true, retryAt + 60_004 + LidDebounceMs, charging = true, sleepWhileCharging = false)
+doAssert not busy.takeSuspend(retryAt + 90_000)
+doAssert not busy.retryBusy(retryAt + 90_000)

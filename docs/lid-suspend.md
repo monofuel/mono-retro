@@ -23,8 +23,11 @@ Current switch state is read with `EVIOCGSW`, including after dropped input
 events and resume. Fast close/open cancels the pending action. The kernel
 `wakeup_count` handshake prevents a lid-open event racing suspend entry.
 After a successful resume with the lid still closed, the service requests
-sleep again after two seconds. A failed request waits for an open lid or a
-change in charging policy before retrying. Three consecutive wakes with less
+sleep again after two seconds. Pending wake activity can temporarily reject
+another suspend with `EBUSY`/`EAGAIN`, or invalidate the `wakeup_count`
+handshake. Those conditions retry after 3, 6, 12 and 24 seconds, then stop
+until opening or an eligibility change. Other failed requests wait for an
+open lid or a change in charging policy before retrying. Three consecutive wakes with less
 than two seconds actually asleep suppress further retries until opening or a
 charging-policy change; the screens stay off. Suspend duration uses the
 difference between Linux boottime and monotonic clocks, excluding time spent

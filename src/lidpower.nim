@@ -3,6 +3,7 @@ import
   retro/[lidpolicy, lidsettings]
 
 type
+  WakePendingError = object of IOError
   LidEvent {.importc: "struct input_event", header: "<linux/input.h>", bycopy.} = object
     time: Timeval
     kind {.importc: "type".}: uint16
@@ -72,11 +73,21 @@ proc suspend(board: LidBoard, fd: cint): bool =
   posix.sync()
   let count = readFile(PowerDirectory / "wakeup_count").strip()
   if terminating != 0 or not readLid(fd): return false
-  writePowerFile(PowerDirectory / "wakeup_count", count)
+  try:
+    writePowerFile(PowerDirectory / "wakeup_count", count)
+  except OSError as error:
+    if error.errorCode in [EINVAL, EBUSY, EAGAIN]:
+      raise newException(WakePendingError, "Wake activity changed during suspend preparation")
+    raise
   if terminating != 0 or not readLid(fd): return false
   stdout.writeLine("Lid closed: suspending (" & board.sleepMode & ")")
   stdout.flushFile()
-  writePowerFile(PowerDirectory / "state", board.suspendState)
+  try:
+    writePowerFile(PowerDirectory / "state", board.suspendState)
+  except OSError as error:
+    if error.errorCode in [EBUSY, EAGAIN]:
+      raise newException(WakePendingError, "Kernel reported pending wake activity")
+    raise
   stdout.writeLine("System resumed")
   stdout.flushFile()
   true
@@ -169,6 +180,12 @@ proc runLid*(arguments = commandLineParams()) =
           policy.resumed(stillClosed, now.ticks div 1_000_000, sleptMs)
           if policy.wakeStorm():
             stderr.writeLine("Repeated immediate wakes; keeping screens off until lid reopens or charging policy changes")
+      except WakePendingError as error:
+        let now = getMonoTime().ticks div 1_000_000
+        if policy.retryBusy(now):
+          stderr.writeLine(error.msg & "; retrying in " & $policy.waitMs(now) & " ms with screens off")
+        else:
+          stderr.writeLine(error.msg & "; retry limit reached, keeping screens off until lid reopens")
       except IOError, OSError:
         let message = getCurrentExceptionMsg()
         stderr.writeLine("Suspend failed: " & message & "; reopen lid before retrying")
