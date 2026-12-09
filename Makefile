@@ -4,6 +4,11 @@ check:
 	nim check tests/test_gamelibrary.nim
 	nim check tests/test_rommclient.nim
 	nim check tests/test_libraryview.nim
+	nim check src/lidpower.nim
+	nim check tests/test_lidpolicy.nim
+	nim check tests/test_lidpower.nim
+	nim check tests/test_lidsettings.nim
+	nim check tests/test_quicksettings.nim
 	nim check tests/test_signaltheme.nim
 	nim check tests/test_power_sources.nim
 	nim check tests/test_desktop_power.nim
@@ -53,6 +58,10 @@ test:
 	nim r -o:build/test-gamelibrary tests/test_gamelibrary.nim
 	nim r -o:build/test-rommclient tests/test_rommclient.nim
 	nim r -o:build/test-libraryview tests/test_libraryview.nim
+	nim r -o:build/test-lidpolicy tests/test_lidpolicy.nim
+	nim r -o:build/test-lidpower tests/test_lidpower.nim
+	nim r -o:build/test-lidsettings tests/test_lidsettings.nim
+	nim r -o:build/test-quicksettings tests/test_quicksettings.nim
 	nim r -o:build/test-signaltheme tests/test_signaltheme.nim
 	nim r -o:build/test-touchkeyboard tests/test_touchkeyboard.nim
 	nim r -o:build/test-wifi tests/test_wifi.nim
