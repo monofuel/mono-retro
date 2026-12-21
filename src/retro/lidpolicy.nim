@@ -15,6 +15,8 @@ const
   LidFastWakeLimit* = 3
   LidBusyRetryLimit* = 4
   LidBusyRetryMs* = 3000'i64
+  LidCooldownMs* = 120_000'i64
+  DsBootGuardMs* = 65_000'i64
 
 proc lidBoard*(device: string): LidBoard =
   ## Keep suspend policy specific to the supported source-kernel boards.
@@ -47,10 +49,21 @@ proc lidInput*(board: LidBoard, sysfs = "/sys/class/input", devices = "/dev/inpu
     raise newException(IOError, "Expected one " & board.inputName & "; found " & $matches.len)
   matches[0]
 
+proc suspendReady*(board: LidBoard, uptimeMs: int64): bool =
+  ## Early DS Plus firmware fallback blocks suspend entry for up to a minute.
+  board.device != "rg-ds-plus" or uptimeMs >= DsBootGuardMs
+
+proc coolDown*(policy: var LidPolicy, nowMs: int64) =
+  ## Keep transient failures recoverable without a tight suspend loop.
+  if policy.eligible and policy.closed:
+    policy.pending = true
+    policy.armed = true
+    policy.deadlineMs = nowMs + LidCooldownMs
+
 proc observe*(policy: var LidPolicy, closed: bool, nowMs: int64,
-    charging = false, sleepWhileCharging = true) =
+    charging = false, sleepWhileCharging = true, ready = true) =
   ## Debounce closure and changes to whether charging permits real suspend.
-  let eligible = closed and (not charging or sleepWhileCharging)
+  let eligible = closed and ready and (not charging or sleepWhileCharging)
   if not policy.initialized:
     policy.armed = true
   if not closed:

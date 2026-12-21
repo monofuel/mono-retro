@@ -61,6 +61,17 @@ proc bootMs(): int64 =
   if clock_gettime(ClockBoottime, value) != 0: raiseOSError(osLastError())
   int64(value.tv_sec) * 1000 + int64(value.tv_nsec) div 1_000_000
 
+proc logPower(event: string) =
+  ## Record charge and elapsed time even before the handheld synchronizes its clock.
+  let path = "/sys/class/power_supply/battery/capacity"
+  var capacity = "unknown"
+  try:
+    if fileExists(path): capacity = readFile(path).strip()
+  except IOError, OSError:
+    stderr.writeLine("Battery telemetry unavailable: ", getCurrentExceptionMsg())
+  stdout.writeLine(event, " uptimeMs=", bootMs(), " chargePct=", capacity)
+  stdout.flushFile()
+
 proc suspend(board: LidBoard, fd: cint): bool =
   ## Use the kernel's wakeup-count handshake to avoid sleeping over a lid-open event.
   let asynchronous = readFile(PowerDirectory / "pm_async").strip()
@@ -70,6 +81,7 @@ proc suspend(board: LidBoard, fd: cint): bool =
   if asynchronous != "0": writePowerFile(PowerDirectory / "pm_async", "0")
   defer:
     if asynchronous != "0": writePowerFile(PowerDirectory / "pm_async", asynchronous)
+  logPower("Preparing suspend")
   posix.sync()
   let count = readFile(PowerDirectory / "wakeup_count").strip()
   if terminating != 0 or not readLid(fd): return false
@@ -165,7 +177,8 @@ proc runLid*(arguments = commandLineParams()) =
       nowMs = getMonoTime().ticks div 1_000_000
       closed = readLid(fd)
     lights.blankLid(closed)
-    policy.observe(closed, nowMs, chargerConnected(), loadLidSettings().sleepWhileCharging)
+    policy.observe(closed, nowMs, chargerConnected(), loadLidSettings().sleepWhileCharging,
+      ready = board.suspendReady(bootMs()))
     if policy.takeSuspend(nowMs):
       try:
         let
@@ -177,13 +190,21 @@ proc runLid*(arguments = commandLineParams()) =
             now = getMonoTime()
             sleptMs = max(0'i64, bootMs() - before - (now - beforeAwake).inMilliseconds)
           lights.blankLid(stillClosed)
+          logPower("Resume sleptMs=" & $sleptMs & " lidClosed=" & $stillClosed)
           policy.resumed(stillClosed, now.ticks div 1_000_000, sleptMs)
           if policy.wakeStorm():
-            stderr.writeLine("Repeated immediate wakes; keeping screens off until lid reopens or charging policy changes")
+            if board.device == "rg-ds-plus":
+              policy.coolDown(now.ticks div 1_000_000)
+              stderr.writeLine("Repeated immediate wakes, retrying after cooldown")
+            else:
+              stderr.writeLine("Repeated immediate wakes, waiting for lid or policy change")
       except WakePendingError as error:
         let now = getMonoTime().ticks div 1_000_000
         if policy.retryBusy(now):
           stderr.writeLine(error.msg & "; retrying in " & $policy.waitMs(now) & " ms with screens off")
+        elif board.device == "rg-ds-plus":
+          policy.coolDown(now)
+          stderr.writeLine(error.msg & ", retrying after cooldown")
         else:
           stderr.writeLine(error.msg & "; retry limit reached, keeping screens off until lid reopens")
       except IOError, OSError:

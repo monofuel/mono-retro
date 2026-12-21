@@ -25,11 +25,16 @@ events and resume. Fast close/open cancels the pending action. The kernel
 After a successful resume with the lid still closed, the service requests
 sleep again after two seconds. Pending wake activity can temporarily reject
 another suspend with `EBUSY`/`EAGAIN`, or invalidate the `wakeup_count`
-handshake. Those conditions retry after 3, 6, 12 and 24 seconds, then stop
-until opening or an eligibility change. Other failed requests wait for an
-open lid or a change in charging policy before retrying. Three consecutive wakes with less
-than two seconds actually asleep suppress further retries until opening or a
-charging-policy change; the screens stay off. Suspend duration uses the
+handshake. Those conditions retry after 3, 6, 12 and 24 seconds. After these
+retries or three consecutive wakes with less than two seconds asleep, the DS
+Plus retries at two-minute intervals while eligible. The SP waits for opening
+or a policy change. Other failures wait for opening or an eligibility change.
+
+During the first 65 seconds after DS Plus boot, the service handles the
+backlights immediately but defers deep sleep. The kernel can wait for a
+firmware request for a full minute before freezing processes, blocking lid
+handling. The service records uptime and battery percentage around sleep
+in `/var/log/mono-retro-lid.log`. Suspend duration uses the
 difference between Linux boottime and monotonic clocks, excluding time spent
 in driver callbacks. A file lock
 prevents two daemon instances. Errors are logged rather than reported as

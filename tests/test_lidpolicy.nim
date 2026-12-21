@@ -125,3 +125,41 @@ doAssert busy.retryBusy(retryAt + 60_003 + LidDebounceMs)
 busy.observe(true, retryAt + 60_004 + LidDebounceMs, charging = true, sleepWhileCharging = false)
 doAssert not busy.takeSuspend(retryAt + 90_000)
 doAssert not busy.retryBusy(retryAt + 90_000)
+
+# Opening during firmware fallback restores the screen without a stale suspend.
+var boot: LidPolicy
+doAssert sp.suspendReady(15000)
+doAssert not ds.suspendReady(15000)
+boot.observe(true, 15000, ready = ds.suspendReady(15000))
+doAssert not boot.takeSuspend(62000)
+boot.observe(false, 62000, ready = ds.suspendReady(62000))
+boot.observe(false, DsBootGuardMs, ready = ds.suspendReady(DsBootGuardMs))
+doAssert not boot.takeSuspend(70000)
+boot.observe(true, 71000, ready = ds.suspendReady(71000))
+doAssert boot.takeSuspend(71000 + LidDebounceMs)
+
+# Retain the slow retry rate after exhaustion, and cancel it on open or opt-out.
+var recovery: LidPolicy
+recovery.observe(true, 0)
+var at = LidDebounceMs
+for i in 0 ..< LidFastWakeLimit:
+  doAssert recovery.takeSuspend(at)
+  recovery.resumed(true, at, 50)
+  at += LidResumeDelayMs
+doAssert recovery.wakeStorm()
+for i in 0 .. 1:
+  recovery.coolDown(at)
+  recovery.observe(true, at + 1000)
+  doAssert not recovery.takeSuspend(at + LidCooldownMs - 1)
+  at += LidCooldownMs
+  doAssert recovery.takeSuspend(at)
+  recovery.resumed(true, at, 50)
+  doAssert recovery.wakeStorm()
+recovery.coolDown(at)
+recovery.observe(true, at + 1, charging = true, sleepWhileCharging = false)
+doAssert not recovery.takeSuspend(at + LidCooldownMs)
+recovery.observe(true, at + LidCooldownMs + 1)
+doAssert recovery.takeSuspend(at + LidCooldownMs + 1 + LidDebounceMs)
+recovery.coolDown(at + LidCooldownMs + 1000)
+recovery.observe(false, at + LidCooldownMs + 2000)
+doAssert recovery.waitMs(at + LidCooldownMs + 2000) == -1
